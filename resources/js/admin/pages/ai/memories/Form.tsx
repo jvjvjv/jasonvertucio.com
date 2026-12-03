@@ -21,7 +21,7 @@ interface MemoryFormProps {
 }
 
 const CATEGORIES = [
-    { value: "user_preferences", label: "User Preferences" },
+    { value: "preference", label: "User Preferences" },
     { value: "domain_knowledge", label: "Domain Knowledge" },
     { value: "system_tuning", label: "System Tuning" },
 ];
