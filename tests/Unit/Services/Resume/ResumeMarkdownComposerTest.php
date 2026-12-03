@@ -46,8 +46,8 @@ class ResumeMarkdownComposerTest extends TestCase
         - Server-rendered Blade views
 
         # Education
-        ## BS Computer Science
-        ### State University - Philadelphia, PA - 2014 - 2018
+        ## State University
+        ### BS Computer Science - Philadelphia, PA - 2014 - 2018
         Graduated with honors.
         MD;
 
@@ -84,7 +84,7 @@ class ResumeMarkdownComposerTest extends TestCase
             ]],
         ]);
 
-        $this->assertSame("# Education\n## BS Computer Science\n### State University", $markdown);
+        $this->assertSame("# Education\n## State University\n### BS Computer Science", $markdown);
     }
 
     public function test_education_with_only_a_start_date_does_not_read_present(): void
@@ -99,7 +99,7 @@ class ResumeMarkdownComposerTest extends TestCase
         ]);
 
         $this->assertStringNotContainsString('Present', $markdown);
-        $this->assertStringContainsString('### State University - 2014', $markdown);
+        $this->assertStringContainsString('### BS Computer Science - 2014', $markdown);
     }
 
     public function test_top_skills_precede_other_skills(): void
