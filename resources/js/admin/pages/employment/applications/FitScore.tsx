@@ -1,5 +1,6 @@
 import SpeakerNotesOffOutlinedIcon from "@mui/icons-material/SpeakerNotesOffOutlined";
 import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
@@ -28,6 +29,26 @@ interface FitScoreProps {
     layout: "cell" | "inline";
 }
 
+function chipColor(score: number) {
+    if (score < 70) return "error";
+    if (score < 80) return "info";
+    if (score < 90) return "warning";
+    if (score <= 95) return "primary";
+
+    return "success";
+}
+
+function ScoreChip({ score }: { score: number }) {
+    return (
+        <Chip
+            label={`Fit: ${score}%`}
+            size="small"
+            variant="filled"
+            color={chipColor(score)}
+        />
+    );
+}
+
 function explanation(
     fitScore: number | null,
     ghosting: CompanyGhosting,
@@ -51,7 +72,6 @@ export default function FitScore({
     layout,
 }: FitScoreProps) {
     const isGhosting = ghosting.count > 0;
-    const prefix = layout === "inline" ? "Fit: " : "";
 
     if (!isGhosting) {
         if (fitScore === null) {
@@ -61,9 +81,7 @@ export default function FitScore({
         return layout === "cell" ? (
             <>{`${fitScore}%`}</>
         ) : (
-            <Typography variant="caption" color="text.secondary">
-                {`${prefix}${fitScore}%`}
-            </Typography>
+            <ScoreChip score={fitScore} />
         );
     }
 
@@ -73,24 +91,26 @@ export default function FitScore({
                 component="span"
                 sx={{
                     display: "inline-flex",
-                    alignItems: "baseline",
+                    alignItems: layout === "cell" ? "baseline" : "center",
                     gap: 0.75,
                 }}
             >
-                <Typography
-                    component="span"
-                    variant={layout === "cell" ? "body2" : "caption"}
-                    color={
-                        layout === "cell" ? "text.primary" : "text.secondary"
-                    }
-                    sx={{ fontWeight: 600 }}
-                >
-                    {`${prefix}${ghosting.adjusted_fit_score}%`}
-                </Typography>
+                {layout === "cell" ? (
+                    <Typography
+                        component="span"
+                        variant="body2"
+                        color="text.primary"
+                        sx={{ fontWeight: 600 }}
+                    >
+                        {`${ghosting.adjusted_fit_score}%`}
+                    </Typography>
+                ) : (
+                    <ScoreChip score={ghosting.adjusted_fit_score} />
+                )}
                 <Typography
                     component="s"
                     variant="caption"
-                    color="text.secondary"
+                    color="text.primary"
                 >
                     <Box component="span" sx={visuallyHidden}>
                         AI score{" "}

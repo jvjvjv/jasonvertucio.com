@@ -214,17 +214,20 @@ class ResumeMarkdownComposer
 
         foreach ($entries as $entry) {
             $degree = trim((string) ($entry['degree'] ?? ''));
+            $institution = trim((string) ($entry['institution'] ?? ''));
+            $location = trim((string) ($entry['location'] ?? ''));
+            $level = trim((string) ($entry['level'] ?? ''));
             $lines = [];
 
-            if ($degree !== '') {
-                $lines[] = '## '.$degree;
+            if ($institution !== '') {
+                $lines[] = '## ' . $institution;
             }
 
             $metaLine = $this->joinMeta([
-                trim((string) ($entry['institution'] ?? '')),
-                trim((string) ($entry['location'] ?? '')),
+                $degree,
+                $location,
                 $this->dateRange($entry, endsWithPresent: false),
-                trim((string) ($entry['level'] ?? '')),
+                $level,
             ]);
 
             if ($metaLine !== '') {

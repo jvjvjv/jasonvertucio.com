@@ -52,9 +52,9 @@ export default function StatusBar({
                 sx,
             )}
         >
+            <FitScore fitScore={fitScore} ghosting={ghosting} layout="inline" />
             <StatusChip status={status} />
             {usage ? <UsageChip usage={usage} /> : null}
-            <FitScore fitScore={fitScore} ghosting={ghosting} layout="inline" />
             {latestUpdate ? (
                 <Typography variant="caption" color="text.secondary">
                     {latestUpdate.status.charAt(0).toUpperCase() +
