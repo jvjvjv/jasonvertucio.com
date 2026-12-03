@@ -5,17 +5,20 @@ namespace Tests\Feature;
 use App\Enums\ApplicationStatus;
 use App\Models\AiConversation;
 use App\Models\Application;
+use App\Models\ApplicationFollowUp;
 use App\Models\ApplicationStatusUpdate;
 use App\Models\CoverLetter;
 use App\Models\JobUrl;
 use App\Models\ResumeVersion;
 use App\Models\TargetedResume;
 use App\Models\User;
+use App\Services\ApplicationService;
 use App\Services\CoverLetterDocumentService;
 use App\Support\AnalysisSystemGuard;
 use BSPDX\Keystone\Models\KeystonePermission as Permission;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 use Jvjvjv\CodeTalker\Enums\AiConversationStatus;
 use Jvjvjv\CodeTalker\Models\AiConversationMessage;
@@ -65,6 +68,61 @@ class ApplicationDiscussionTest extends TestCase
     // Requirement: Application Discussion page
     // ---------------------------------------------------------------------
 
+    public function test_the_discussion_page_carries_the_contacts_and_follow_ups(): void
+    {
+        $application = Application::factory()
+            ->followUpsEnabled()
+            ->withContact(['email' => 'pat@example.com', 'name' => 'Pat Lee', 'role' => 'Recruiter'])
+            ->create(['status' => ApplicationStatus::Applied]);
+        ApplicationStatusUpdate::factory()->create([
+            'application_id' => $application->id,
+            'status' => ApplicationStatus::Applied,
+            'occurred_at' => now()->subDays(20),
+            'created_at' => now()->subDays(20),
+        ]);
+        $sent = ApplicationFollowUp::factory()->sent(now()->subDays(10), ['pat@example.com'])->create(['application_id' => $application->id]);
+        $failed = ApplicationFollowUp::factory()->failed('Refused.')->create(['application_id' => $application->id]);
+        ApplicationFollowUp::factory()->discarded()->create(['application_id' => $application->id]);
+        $pending = ApplicationFollowUp::factory()->pending()->create(['application_id' => $application->id, 'subject' => 'Checking in']);
+        config(['resume.follow_ups.max_per_status' => 3]);
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.show', $application))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('followUps.follow_ups_enabled', true)
+                ->where('followUps.contacts', [[
+                    'id' => $application->contacts()->sole()->id,
+                    'email' => 'pat@example.com',
+                    'name' => 'Pat Lee',
+                    'role' => 'Recruiter',
+                    'notes' => $application->contacts()->sole()->notes,
+                ]])
+                ->where('followUps.pending_follow_up.id', $pending->id)
+                ->where('followUps.pending_follow_up.subject', 'Checking in')
+                ->where('followUps.follow_up_history', fn ($history): bool => collect($history)->pluck('id')->sort()->values()->all() === collect([$sent->id, $failed->id])->sort()->values()->all())
+                ->where('followUps.follow_up_system_configured', false)
+                ->where('followUps.sent_since_status_change', 1)
+                ->where('followUps.max_per_status', 3)
+                ->where('followUps.cadence_days', 7)
+            );
+    }
+
+    public function test_a_new_application_has_no_contacts_or_follow_ups_on_the_discussion_page(): void
+    {
+        $application = Application::factory()->create();
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.show', $application))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('followUps.follow_ups_enabled', false)
+                ->where('followUps.contacts', [])
+                ->where('followUps.pending_follow_up', null)
+                ->where('followUps.follow_up_history', [])
+                ->where('followUps.sent_since_status_change', 0)
+            );
+    }
+
     public function test_application_with_an_ai_session(): void
     {
         $system = AiSystem::factory()->create(['name' => 'Discusszq System']);
@@ -84,10 +142,10 @@ class ApplicationDiscussionTest extends TestCase
         $this->message($conversation, 'user', 'I edited it by hand.', ['origin' => 'manual_edit']);
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->component('resume/applications/Show', false)
+                ->component('employment/applications/Show', false)
                 ->where('application.id', $application->id)
                 ->where('conversation.id', $conversation->id)
                 ->where('conversation.status', 'active')
@@ -96,7 +154,8 @@ class ApplicationDiscussionTest extends TestCase
                 ->where('conversation.ai_system_id', $system->id)
                 ->where('conversation.ai_system_name', 'Discusszq System')
                 ->has('conversation.usage', fn (Assert $usage) => $usage
-                    ->hasAll(['input_tokens', 'output_tokens', 'total_tokens', 'cost_usd', 'synced_at'])
+                    ->hasAll(['input_tokens', 'output_tokens', 'total_tokens', 'synced_at'])
+                    ->missing('cost_usd')
                 )
                 ->has('messages', 3)
                 ->where('messages.0.role', 'user')
@@ -128,7 +187,7 @@ class ApplicationDiscussionTest extends TestCase
 
         foreach ([[$pending, true], [$answered, false], [$notPending, false]] as [$application, $expected]) {
             $this->actingAs($this->admin)
-                ->get(route('admin.resume.applications.show', $application))
+                ->get(route('admin.employment.applications.show', $application))
                 ->assertOk()
                 ->assertInertia(fn (Assert $page) => $page->where('shouldAutoStart', $expected));
         }
@@ -154,10 +213,10 @@ class ApplicationDiscussionTest extends TestCase
         $letter = $this->coverLetter($application);
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->component('resume/applications/Show', false)
+                ->component('employment/applications/Show', false)
                 ->where('conversation', null)
                 ->where('messages', [])
                 ->where('shouldAutoStart', false)
@@ -171,7 +230,7 @@ class ApplicationDiscussionTest extends TestCase
                 ->where('application.fit_score', 72)
                 ->where('application.fit_summary', 'Good fit.')
                 ->where('application.has_applied', true)
-                ->where('application.allowed_next_statuses', ['interviewed', 'rejected'])
+                ->where('application.allowed_next_statuses', ['interviewed', 'rejected', 'withdrawn'])
                 ->where('application.status_updates', [
                     ['id' => $applied->id, 'status' => 'applied', 'notes' => 'Via referral', 'occurred_at' => Carbon::parse('2026-03-01 09:00:00')->toIso8601String()],
                     ['id' => $interviewing->id, 'status' => 'interviewing', 'notes' => 'Phone screen', 'occurred_at' => Carbon::parse('2026-03-09 15:00:00')->toIso8601String()],
@@ -183,6 +242,62 @@ class ApplicationDiscussionTest extends TestCase
             );
     }
 
+    /**
+     * @return array<string, array{0: ApplicationStatus, 1: array<int, string>}>
+     */
+    public static function withdrawableProvider(): array
+    {
+        return [
+            'draft' => [ApplicationStatus::Draft, ['applied']],
+            'passed' => [ApplicationStatus::Passed, ['applied']],
+            'interviewed' => [ApplicationStatus::Interviewed, ['interviewing', 'offered', 'ghosted', 'rejected', 'withdrawn']],
+            'ghosted' => [ApplicationStatus::Ghosted, ['interviewing', 'offered', 'rejected', 'withdrawn']],
+            'offered' => [ApplicationStatus::Offered, ['accepted', 'hired', 'rejected', 'withdrawn']],
+            'withdrawn' => [ApplicationStatus::Withdrawn, []],
+        ];
+    }
+
+    /**
+     * @param  array<int, string>  $expected
+     */
+    #[DataProvider('withdrawableProvider')]
+    public function test_withdrawn_is_offered_only_once_the_application_is_in_the_pipeline(ApplicationStatus $status, array $expected): void
+    {
+        $application = Application::factory()->create(['status' => $status]);
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.show', $application))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('application.allowed_next_statuses', $expected)
+            );
+    }
+
+    public function test_discussion_page_carries_the_company_ghosting_tally(): void
+    {
+        config()->set('resume.ghosted_fit_penalty', 10);
+        $company = 'Ghostly '.Str::random(8);
+        $ghosted = Application::factory()->applied(now()->subDays(60))->create(['company_name' => $company]);
+        app(ApplicationService::class)->markGhosted($ghosted, 30);
+        $application = Application::factory()->create(['company_name' => $company, 'fit_score' => 15]);
+        $quiet = Application::factory()->create(['company_name' => 'Quiet '.Str::random(8), 'fit_score' => null]);
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.show', $application))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('application.fit_score', 15)
+                ->where('application.ghosting', ['count' => 1, 'penalty' => 10, 'adjusted_fit_score' => 5])
+            );
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.show', $quiet))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('application.ghosting', ['count' => 0, 'penalty' => 0, 'adjusted_fit_score' => null])
+                ->missing('ghostedAfterDays')
+            );
+    }
+
     public function test_application_whose_session_was_deleted_offers_begin_analysis_again(): void
     {
         $application = Application::factory()->withConversation()->create();
@@ -190,7 +305,7 @@ class ApplicationDiscussionTest extends TestCase
         $application->conversation->delete();
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('conversation', null)
@@ -206,7 +321,7 @@ class ApplicationDiscussionTest extends TestCase
         $targetedResume = $application->targetedResume;
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('targetedResume', [
@@ -227,7 +342,7 @@ class ApplicationDiscussionTest extends TestCase
         $application = Application::factory()->withConversation()->create(['resume_version_id' => $version->id]);
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('targetedResume', null)
@@ -243,13 +358,13 @@ class ApplicationDiscussionTest extends TestCase
         $this->coverLetter(Application::factory()->create());
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertInertia(fn (Assert $page) => $page->where('coverLetter', null));
 
         $letter = $this->coverLetter($application);
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertInertia(fn (Assert $page) => $page->where('coverLetter', [
                 'id' => $letter->id,
                 'company_name' => $application->company_name,
@@ -278,7 +393,7 @@ class ApplicationDiscussionTest extends TestCase
         $applications = Application::withTrashed()->count();
 
         $response = $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.analysis', $application), ['ai_system_id' => $system->id])
+            ->postJson(route('admin.employment.applications.analysis', $application), ['ai_system_id' => $system->id])
             ->assertOk();
 
         $application->refresh();
@@ -286,7 +401,7 @@ class ApplicationDiscussionTest extends TestCase
         $response->assertExactJson([
             'success' => true,
             'conversation_id' => $application->ai_conversation_id,
-            'redirect' => route('admin.resume.applications.show', $application),
+            'redirect' => route('admin.employment.applications.show', $application),
         ]);
 
         $this->assertSame($applications, Application::withTrashed()->count());
@@ -302,7 +417,7 @@ class ApplicationDiscussionTest extends TestCase
         $this->assertSame(['step' => 'analysis', 'auto_start_pending' => true], $conversation->context);
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('conversation.id', $conversation->id)
                 ->where('shouldAutoStart', true)
@@ -322,7 +437,7 @@ class ApplicationDiscussionTest extends TestCase
         $application = Application::factory()->applied()->create();
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.analysis', $application))
+            ->postJson(route('admin.employment.applications.analysis', $application))
             ->assertOk()
             ->assertJsonPath('success', true);
 
@@ -334,7 +449,7 @@ class ApplicationDiscussionTest extends TestCase
         $application = Application::factory()->applied()->create();
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.analysis', $application))
+            ->postJson(route('admin.employment.applications.analysis', $application))
             ->assertStatus(422)
             ->assertJsonStructure(['message']);
 
@@ -346,7 +461,7 @@ class ApplicationDiscussionTest extends TestCase
         $application = Application::factory()->applied()->create();
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.analysis', $application), ['ai_system_id' => 999999999])
+            ->postJson(route('admin.employment.applications.analysis', $application), ['ai_system_id' => 999999999])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['ai_system_id']);
 
@@ -362,7 +477,7 @@ class ApplicationDiscussionTest extends TestCase
         $application = Application::factory()->applied()->create();
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.analysis', $application), ['ai_system_id' => $resumeSystem->id])
+            ->postJson(route('admin.employment.applications.analysis', $application), ['ai_system_id' => $resumeSystem->id])
             ->assertStatus(422)
             ->assertExactJson([
                 'error' => AnalysisSystemGuard::SEPARATE_MODELS_MESSAGE,
@@ -379,7 +494,7 @@ class ApplicationDiscussionTest extends TestCase
         $conversations = AiConversation::withTrashed()->count();
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.analysis', $application), ['ai_system_id' => AiSystem::factory()->targetedResume()->create()->id])
+            ->postJson(route('admin.employment.applications.analysis', $application), ['ai_system_id' => AiSystem::factory()->targetedResume()->create()->id])
             ->assertStatus(409)
             ->assertJsonStructure(['message']);
 
@@ -397,7 +512,7 @@ class ApplicationDiscussionTest extends TestCase
         $history = $this->historySnapshot($application);
 
         $response = $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.analysis', $application), ['ai_system_id' => $system->id])
+            ->postJson(route('admin.employment.applications.analysis', $application), ['ai_system_id' => $system->id])
             ->assertOk()
             ->assertJsonPath('success', true);
 
@@ -412,7 +527,7 @@ class ApplicationDiscussionTest extends TestCase
         $this->assertSame($history, $this->historySnapshot($application));
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('conversation.id', $application->ai_conversation_id)
                 ->where('shouldAutoStart', true)
@@ -420,7 +535,7 @@ class ApplicationDiscussionTest extends TestCase
             );
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.analysis', $application), ['ai_system_id' => $system->id])
+            ->postJson(route('admin.employment.applications.analysis', $application), ['ai_system_id' => $system->id])
             ->assertStatus(409);
     }
 
@@ -434,9 +549,9 @@ class ApplicationDiscussionTest extends TestCase
     public static function sessionEndpointProvider(): array
     {
         return [
-            'chat' => ['admin.resume.applications.chat', ['message' => 'Hello']],
-            'finalize' => ['admin.resume.applications.finalize', ['tailored_content' => self::FIRST_RESUME]],
-            'finalize cover letter' => ['admin.resume.applications.finalize-cover-letter', ['cover_letter_content' => self::FIRST_LETTER]],
+            'chat' => ['admin.employment.applications.chat', ['message' => 'Hello']],
+            'finalize' => ['admin.employment.applications.finalize', ['tailored_content' => self::FIRST_RESUME]],
+            'finalize cover letter' => ['admin.employment.applications.finalize-cover-letter', ['cover_letter_content' => self::FIRST_LETTER]],
         ];
     }
 
@@ -482,7 +597,7 @@ class ApplicationDiscussionTest extends TestCase
         $messages = AiConversationMessage::query()->where('ai_conversation_id', $application->ai_conversation_id)->count();
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.chat', $application), ['message' => ['not', 'text']])
+            ->postJson(route('admin.employment.applications.chat', $application), ['message' => ['not', 'text']])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['message']);
 
@@ -499,7 +614,7 @@ class ApplicationDiscussionTest extends TestCase
         $documents = TargetedResume::query()->count();
 
         $response = $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize', $application), [
+            ->postJson(route('admin.employment.applications.finalize', $application), [
                 'tailored_content' => self::FIRST_RESUME,
                 'fit_score' => 83,
             ])
@@ -526,7 +641,7 @@ class ApplicationDiscussionTest extends TestCase
         $this->assertSame($application->resume_version_id, $targetedResume->resume_version_id);
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('application.status', 'draft')
                 ->where('targetedResume.id', $targetedResume->id)
@@ -535,7 +650,7 @@ class ApplicationDiscussionTest extends TestCase
             );
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['uses_targeted_resume' => 'yes', 'search' => $application->company_name]))
+            ->get(route('admin.employment.applications.index', ['uses_targeted_resume' => 'yes', 'search' => $application->company_name]))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('applications', fn ($rows): bool => collect($rows)->firstWhere('id', $application->id)['targeted_resume_id'] === $targetedResume->id
                     && collect($rows)->firstWhere('id', $application->id)['status'] === 'draft')
@@ -547,7 +662,7 @@ class ApplicationDiscussionTest extends TestCase
         $application = Application::factory()->withConversation()->create(['fit_score' => 40]);
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize', $application), ['tailored_content' => self::FIRST_RESUME])
+            ->postJson(route('admin.employment.applications.finalize', $application), ['tailored_content' => self::FIRST_RESUME])
             ->assertOk();
 
         $this->assertSame(40, $application->fresh()->fit_score);
@@ -558,12 +673,12 @@ class ApplicationDiscussionTest extends TestCase
         $application = Application::factory()->withConversation()->create();
 
         $first = $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize', $application), ['tailored_content' => self::FIRST_RESUME])
+            ->postJson(route('admin.employment.applications.finalize', $application), ['tailored_content' => self::FIRST_RESUME])
             ->assertOk()
             ->json('targeted_resume_id');
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.apply', $application), ['occurred_at' => '2026-04-20'])
+            ->postJson(route('admin.employment.applications.apply', $application), ['occurred_at' => '2026-04-20'])
             ->assertOk()
             ->assertJsonPath('status', 'applied');
 
@@ -571,7 +686,7 @@ class ApplicationDiscussionTest extends TestCase
         $history = $this->historySnapshot($application);
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize', $application), ['tailored_content' => self::SECOND_RESUME])
+            ->postJson(route('admin.employment.applications.finalize', $application), ['tailored_content' => self::SECOND_RESUME])
             ->assertOk()
             ->assertJsonPath('targeted_resume_id', $first);
 
@@ -594,7 +709,7 @@ class ApplicationDiscussionTest extends TestCase
         $application = Application::factory()->passed()->withConversation()->create();
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize', $application), ['tailored_content' => self::FIRST_RESUME])
+            ->postJson(route('admin.employment.applications.finalize', $application), ['tailored_content' => self::FIRST_RESUME])
             ->assertOk();
 
         $this->assertSame(ApplicationStatus::Passed, $application->fresh()->status);
@@ -628,7 +743,7 @@ class ApplicationDiscussionTest extends TestCase
         $documents = TargetedResume::query()->count();
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize', $application), $payload)
+            ->postJson(route('admin.employment.applications.finalize', $application), $payload)
             ->assertStatus(422)
             ->assertJsonValidationErrors([$errorKey]);
 
@@ -649,7 +764,7 @@ class ApplicationDiscussionTest extends TestCase
         $this->assertNull($application->targeted_resume_id);
 
         $response = $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize-cover-letter', $application), ['cover_letter_content' => self::FIRST_LETTER])
+            ->postJson(route('admin.employment.applications.finalize-cover-letter', $application), ['cover_letter_content' => self::FIRST_LETTER])
             ->assertOk();
 
         $letter = $application->coverLetters()->sole();
@@ -670,7 +785,7 @@ class ApplicationDiscussionTest extends TestCase
         $this->assertSame(ApplicationStatus::Draft, $application->fresh()->status);
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('coverLetter.id', $letter->id)
                 ->where('targetedResume', null)
@@ -684,12 +799,12 @@ class ApplicationDiscussionTest extends TestCase
         $letters = CoverLetter::query()->count();
 
         $first = $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize-cover-letter', $application), ['cover_letter_content' => self::FIRST_LETTER])
+            ->postJson(route('admin.employment.applications.finalize-cover-letter', $application), ['cover_letter_content' => self::FIRST_LETTER])
             ->assertOk()
             ->json('cover_letter_id');
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize-cover-letter', $application), ['cover_letter_content' => self::SECOND_LETTER])
+            ->postJson(route('admin.employment.applications.finalize-cover-letter', $application), ['cover_letter_content' => self::SECOND_LETTER])
             ->assertOk()
             ->assertJsonPath('cover_letter_id', $first);
 
@@ -705,12 +820,12 @@ class ApplicationDiscussionTest extends TestCase
         $application = Application::factory()->withConversation()->create();
 
         $letterId = $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize-cover-letter', $application), ['cover_letter_content' => self::FIRST_LETTER])
+            ->postJson(route('admin.employment.applications.finalize-cover-letter', $application), ['cover_letter_content' => self::FIRST_LETTER])
             ->assertOk()
             ->json('cover_letter_id');
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize', $application), ['tailored_content' => self::FIRST_RESUME])
+            ->postJson(route('admin.employment.applications.finalize', $application), ['tailored_content' => self::FIRST_RESUME])
             ->assertOk();
 
         $this->assertSame($application->id, CoverLetter::query()->findOrFail($letterId)->application_id);
@@ -741,7 +856,7 @@ class ApplicationDiscussionTest extends TestCase
         $application = Application::factory()->withConversation()->create();
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize-cover-letter', $application), $payload)
+            ->postJson(route('admin.employment.applications.finalize-cover-letter', $application), $payload)
             ->assertStatus(422)
             ->assertJsonValidationErrors(['cover_letter_content']);
 
@@ -757,7 +872,7 @@ class ApplicationDiscussionTest extends TestCase
         $application = Application::factory()->withConversation()->create();
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize-cover-letter', $application), ['cover_letter_content' => self::FIRST_LETTER])
+            ->postJson(route('admin.employment.applications.finalize-cover-letter', $application), ['cover_letter_content' => self::FIRST_LETTER])
             ->assertStatus(422)
             ->assertExactJson(['success' => false, 'message' => 'Renderer unavailable.']);
     }

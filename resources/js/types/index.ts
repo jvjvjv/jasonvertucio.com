@@ -265,7 +265,7 @@ export interface TargetedResume {
 /** A tracked job, as the Application Discussion page receives it. */
 export interface Application {
     id: number;
-    /** One of the nine `ApplicationStatus` values. */
+    /** One of the eleven `ApplicationStatus` values. */
     status: string;
     company_name: string;
     position: string;
@@ -274,12 +274,26 @@ export interface Application {
     job_url: string | null;
     fit_score: number | null;
     fit_summary: string | null;
+    ghosting: CompanyGhosting;
     /** The main resume version recorded for the application. */
     resume_version: { id: number; version: string } | null;
     status_updates: ApplicationStatusUpdate[];
     allowed_next_statuses: string[];
     /** An `applied` history entry exists: the resume is the record of what was sent. */
     has_applied: boolean;
+}
+
+/**
+ * How many of the owner's other applications this company is currently
+ * ghosting, and what that takes off the displayed fit score. The stored
+ * `fit_score` is never changed.
+ */
+export interface CompanyGhosting {
+    count: number;
+    /** Points taken off the fit score in total. */
+    penalty: number;
+    /** The fit score to display; null when there is no fit score yet. */
+    adjusted_fit_score: number | null;
 }
 
 /** A row of the Applications list. */
@@ -290,6 +304,7 @@ export interface ApplicationListItem {
     location: string | null;
     status: string;
     fit_score: number | null;
+    ghosting: CompanyGhosting;
     resume_version: string | null;
     targeted_resume_id: number | null;
     has_conversation: boolean;
@@ -298,6 +313,8 @@ export interface ApplicationListItem {
     latest_status_update: { status: string; occurred_at: string } | null;
     /** Already humanised by the server ("3 days ago"). */
     last_activity_at: string | null;
+    /** The same moment as an ISO 8601 timestamp, for the exact-time tooltip. */
+    last_activity_at_iso: string | null;
     /**
      * The application's own intel (`scope: "role"`), or else another
      * application's intel at the same company (`scope: "company"`).
@@ -308,6 +325,53 @@ export interface ApplicationListItem {
         scope: "role" | "company";
         company_name: string | null;
     } | null;
+    /** A follow-up draft is waiting for review. */
+    has_pending_follow_up: boolean;
+}
+
+/** A person involved in an application's hiring process. */
+export interface ApplicationContact {
+    id: number;
+    /** Stored lower-cased; unique within the application. */
+    email: string;
+    name: string | null;
+    role: string | null;
+    notes: string | null;
+}
+
+export type FollowUpStatus =
+    "pending" | "sending" | "sent" | "failed" | "discarded";
+
+/** An AI-drafted follow-up email to an application's contacts. */
+export interface ApplicationFollowUp {
+    id: number;
+    status: FollowUpStatus;
+    subject: string;
+    body: string;
+    /** The addresses recorded at approval; null until approved. */
+    recipients: string[] | null;
+    drafted_at: string | null;
+    sent_at: string | null;
+    discarded_at: string | null;
+    discard_reason: "manual" | "superseded" | "disabled" | null;
+    failure_reason: string | null;
+}
+
+/**
+ * An application's contacts and follow-ups, as the Discussion page receives
+ * them and every contact and follow-up endpoint answers.
+ */
+export interface FollowUpState {
+    follow_ups_enabled: boolean;
+    contacts: ApplicationContact[];
+    pending_follow_up: ApplicationFollowUp | null;
+    /** Sending, sent and failed follow-ups, newest first. */
+    follow_up_history: ApplicationFollowUp[];
+    /** An active chat AI system is the `application-follow-up` default. */
+    follow_up_system_configured: boolean;
+    sent_since_status_change: number;
+    max_per_status: number;
+    cadence_days: number;
 }
 
 /** The AI session attached to an application, when it has one. */
@@ -327,7 +391,6 @@ export interface ConversationUsage {
     input_tokens: number | null;
     output_tokens: number | null;
     total_tokens: number | null;
-    cost_usd: number | null;
     synced_at?: string | null;
 }
 

@@ -3,15 +3,18 @@
 namespace Tests\Feature;
 
 use App\Enums\ApplicationStatus;
-use Jvjvjv\CodeTalker\Models\AiConversation;
 use App\Models\Application;
+use App\Models\ApplicationFollowUp;
 use App\Models\ResumeVersion;
 use App\Models\User;
+use App\Services\ApplicationService;
 use BSPDX\Keystone\Models\KeystonePermission as Permission;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
 use Jvjvjv\CodeTalker\Enums\AiConversationStatus;
+use Jvjvjv\CodeTalker\Models\AiConversation;
 use Jvjvjv\CodeTalker\Models\AiConversationMessage;
 use Jvjvjv\CodeTalker\Models\AiSystem;
 use Tests\TestCase;
@@ -72,7 +75,7 @@ class ApplicationListTest extends TestCase
         $jobDescription = 'Build and maintain Laravel applications.';
 
         $response = $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.store'), [
+            ->postJson(route('admin.employment.applications.store'), [
                 'intent' => 'analyze',
                 'ai_system_id' => $system->id,
                 'job_title' => $jobTitle,
@@ -82,7 +85,7 @@ class ApplicationListTest extends TestCase
         $response->assertOk();
 
         $application = Application::query()->findOrFail($response->json('application_id'));
-        $response->assertJsonPath('redirect', route('admin.resume.applications.show', $application));
+        $response->assertJsonPath('redirect', route('admin.employment.applications.show', $application));
 
         $this->assertSame(ApplicationStatus::Draft, $application->status);
         $this->assertSame($jobTitle, $application->position);
@@ -99,6 +102,26 @@ class ApplicationListTest extends TestCase
         );
     }
 
+    public function test_rows_mark_applications_with_a_follow_up_waiting(): void
+    {
+        $waiting = Application::factory()->create();
+        ApplicationFollowUp::factory()->pending()->create(['application_id' => $waiting->id]);
+        $sentOnly = Application::factory()->create();
+        ApplicationFollowUp::factory()->sent()->create(['application_id' => $sentOnly->id]);
+        $none = Application::factory()->create();
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('applications', function ($applications) use ($waiting, $sentOnly, $none): bool {
+                $flags = collect($applications)->pluck('has_pending_follow_up', 'id');
+
+                return $flags[$waiting->id] === true
+                    && $flags[$sentOnly->id] === false
+                    && $flags[$none->id] === false;
+            }));
+    }
+
     public function test_index_defaults_to_no_status_filter(): void
     {
         $draft = Application::factory()->create(['company_name' => 'DraftCo']);
@@ -108,11 +131,11 @@ class ApplicationListTest extends TestCase
         $created = [$draft, $passed, $applied, $withResume];
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index'));
+            ->get(route('admin.employment.applications.index'));
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('resume/applications/Index', false)
+            ->component('employment/applications/Index', false)
             ->where('filters.statuses', [])
             ->where('filters.uses_targeted_resume', 'any')
             ->where('filters.search', '')
@@ -129,13 +152,13 @@ class ApplicationListTest extends TestCase
         $created = [$draft, $passed, $applied];
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', [
+            ->get(route('admin.employment.applications.index', [
                 'status' => array_column(ApplicationStatus::cases(), 'value'),
             ]));
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('resume/applications/Index', false)
+            ->component('employment/applications/Index', false)
             ->where('applications', fn ($applications) => collect($this->listedIds($applications, $created))->sort()->values()->all() === $this->sortedIds($created))
         );
     }
@@ -147,7 +170,7 @@ class ApplicationListTest extends TestCase
         $created = [$withoutResume, $withResume];
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['uses_targeted_resume' => 'yes']))
+            ->get(route('admin.employment.applications.index', ['uses_targeted_resume' => 'yes']))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('filters.uses_targeted_resume', 'yes')
                 ->where('applications', fn ($applications) => $this->listedIds($applications, $created) === [$withResume->id]
@@ -155,7 +178,7 @@ class ApplicationListTest extends TestCase
             );
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['uses_targeted_resume' => 'no']))
+            ->get(route('admin.employment.applications.index', ['uses_targeted_resume' => 'no']))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('filters.uses_targeted_resume', 'no')
                 ->where('applications', fn ($applications) => $this->listedIds($applications, $created) === [$withoutResume->id]
@@ -163,7 +186,7 @@ class ApplicationListTest extends TestCase
             );
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['status' => ['finalized'], 'uses_targeted_resume' => 'sometimes']))
+            ->get(route('admin.employment.applications.index', ['status' => ['finalized'], 'uses_targeted_resume' => 'sometimes']))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('filters.statuses', [])
                 ->where('filters.uses_targeted_resume', 'any')
@@ -180,12 +203,12 @@ class ApplicationListTest extends TestCase
         $created = [$draft, $applied];
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['status' => ['applied']]));
+            ->get(route('admin.employment.applications.index', ['status' => ['applied']]));
 
         $response->assertStatus(200);
         $response->assertInertia(
             fn (Assert $page) => $page
-                ->component('resume/applications/Index', false)
+                ->component('employment/applications/Index', false)
                 ->where('filters.statuses', ['applied'])
                 ->where('applications', function ($applications) use ($created, $applied) {
                     $row = collect($applications)->firstWhere('id', $applied->id);
@@ -214,7 +237,7 @@ class ApplicationListTest extends TestCase
         $conversation->update(['title' => 'Original Title']);
 
         $response = $this->actingAs($this->admin)
-            ->putJson(route('admin.resume.applications.update', $application), [
+            ->putJson(route('admin.employment.applications.update', $application), [
                 'title' => 'Updated Title',
                 'company_name' => 'New Company',
                 'job_title' => 'New Title',
@@ -243,7 +266,7 @@ class ApplicationListTest extends TestCase
         $application = Application::factory()->create(['fit_score' => 40]);
 
         $this->actingAs($this->admin)
-            ->putJson(route('admin.resume.applications.update', $application), ['fit_score' => 101])
+            ->putJson(route('admin.employment.applications.update', $application), ['fit_score' => 101])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['fit_score']);
 
@@ -257,11 +280,11 @@ class ApplicationListTest extends TestCase
         $created = [$draft, $passed];
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['status' => 'passed']));
+            ->get(route('admin.employment.applications.index', ['status' => 'passed']));
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('resume/applications/Index', false)
+            ->component('employment/applications/Index', false)
             ->where('filters.statuses', ['passed'])
             ->where('applications', fn ($applications) => $this->listedIds($applications, $created) === [$passed->id])
         );
@@ -278,13 +301,73 @@ class ApplicationListTest extends TestCase
         $created = [$draft, $interviewing];
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['status' => ['draft']]));
+            ->get(route('admin.employment.applications.index', ['status' => ['draft']]));
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('resume/applications/Index', false)
+            ->component('employment/applications/Index', false)
             ->where('applications', fn ($applications) => $this->listedIds($applications, $created) === [$draft->id])
         );
+    }
+
+    public function test_ghosted_is_its_own_status_filter_and_applied_excludes_it(): void
+    {
+        $applied = Application::factory()->applied(now()->subDays(5))->create();
+        $ghosted = Application::factory()->applied(now()->subDays(60))->create();
+        app(ApplicationService::class)->markGhosted($ghosted, 30);
+        $created = [$applied, $ghosted];
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.index', ['status' => ['ghosted']]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('filters.statuses', ['ghosted'])
+                ->where('allStatuses', fn ($statuses) => collect($statuses)->contains('value', 'ghosted'))
+                ->where('applications', fn ($applications) => $this->listedIds($applications, $created) === [$ghosted->id])
+                ->missing('ghostedAfterDays')
+            );
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.index', ['status' => ['applied']]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('applications', fn ($applications) => $this->listedIds($applications, $created) === [$applied->id])
+            );
+    }
+
+    public function test_rows_carry_the_company_ghosting_tally_and_adjusted_fit_score(): void
+    {
+        config()->set('resume.ghosted_fit_penalty', 10);
+        $company = 'Ghostly '.Str::random(8);
+        $first = Application::factory()->applied(now()->subDays(60))->create(['company_name' => $company]);
+        $second = Application::factory()->applied(now()->subDays(60))->create(['company_name' => $company]);
+        app(ApplicationService::class)->markGhosted($first, 30);
+        app(ApplicationService::class)->markGhosted($second, 30);
+        $penalised = Application::factory()->create(['company_name' => $company, 'fit_score' => 78]);
+        $elsewhere = Application::factory()->create(['company_name' => 'Elsewhere '.Str::random(8), 'fit_score' => 78]);
+
+        $row = fn (array $applications, Application $application): array => collect($applications)->firstWhere('id', $application->id);
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('applications', function ($applications) use ($row, $penalised, $elsewhere): bool {
+                    $applications = collect($applications)->map(fn ($item) => (array) $item)->all();
+
+                    return $row($applications, $penalised)['ghosting'] == ['count' => 2, 'penalty' => 20, 'adjusted_fit_score' => 58]
+                        && $row($applications, $penalised)['fit_score'] === 78
+                        && $row($applications, $elsewhere)['ghosting'] == ['count' => 0, 'penalty' => 0, 'adjusted_fit_score' => 78];
+                })
+            );
+
+        app(ApplicationService::class)->addStatusUpdate($first->fresh(), ApplicationStatus::Rejected);
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.index'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('applications', fn ($applications): bool => $row(collect($applications)->map(fn ($item) => (array) $item)->all(), $penalised)['ghosting']['count'] === 1)
+            );
     }
 
     public function test_filter_by_multiple_statuses(): void
@@ -295,11 +378,11 @@ class ApplicationListTest extends TestCase
         $created = [$draft, $applied, $passed];
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['status' => ['draft', 'applied']]));
+            ->get(route('admin.employment.applications.index', ['status' => ['draft', 'applied']]));
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('resume/applications/Index', false)
+            ->component('employment/applications/Index', false)
             ->where('applications', fn ($applications) => collect($this->listedIds($applications, $created))->sort()->values()->all() === $this->sortedIds([$draft, $applied]))
         );
     }
@@ -310,11 +393,11 @@ class ApplicationListTest extends TestCase
         Application::factory()->create(['company_name' => 'Other Inc', 'position' => 'Engineer']);
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['search' => 'Zyxwv']));
+            ->get(route('admin.employment.applications.index', ['search' => 'Zyxwv']));
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('resume/applications/Index', false)
+            ->component('employment/applications/Index', false)
             ->where('filters.search', 'Zyxwv')
             ->where('applications', fn ($applications) => collect($applications)->pluck('id')->all() === [$match->id]
                 && collect($applications)->first()['company_name'] === 'Acme Zyxwv Corp')
@@ -327,11 +410,11 @@ class ApplicationListTest extends TestCase
         Application::factory()->create(['company_name' => 'Acme', 'position' => 'Junior Designer']);
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['search' => 'Qwertzu']));
+            ->get(route('admin.employment.applications.index', ['search' => 'Qwertzu']));
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('resume/applications/Index', false)
+            ->component('employment/applications/Index', false)
             ->where('applications', fn ($applications) => collect($applications)->pluck('id')->all() === [$match->id]
                 && collect($applications)->first()['position'] === 'Senior Qwertzu Developer')
         );
@@ -354,11 +437,11 @@ class ApplicationListTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['search' => 'blockchainzq']));
+            ->get(route('admin.employment.applications.index', ['search' => 'blockchainzq']));
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('resume/applications/Index', false)
+            ->component('employment/applications/Index', false)
             ->where('applications', function ($applications) use ($match) {
                 $row = collect($applications)->first();
 
@@ -380,11 +463,11 @@ class ApplicationListTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['search' => 'secret system prompt keywordzq']));
+            ->get(route('admin.employment.applications.index', ['search' => 'secret system prompt keywordzq']));
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('resume/applications/Index', false)
+            ->component('employment/applications/Index', false)
             ->where('applications', [])
         );
     }
@@ -394,11 +477,11 @@ class ApplicationListTest extends TestCase
         Application::factory()->create();
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['search' => 'nonexistentxyz']));
+            ->get(route('admin.employment.applications.index', ['search' => 'nonexistentxyz']));
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('resume/applications/Index', false)
+            ->component('employment/applications/Index', false)
             ->where('applications', [])
         );
     }
@@ -409,14 +492,14 @@ class ApplicationListTest extends TestCase
         Application::factory()->passed()->create(['company_name' => 'TargetCozq Pass']);
 
         $response = $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', [
+            ->get(route('admin.employment.applications.index', [
                 'status' => ['draft'],
                 'search' => 'TargetCozq',
             ]));
 
         $response->assertStatus(200);
         $response->assertInertia(fn (Assert $page) => $page
-            ->component('resume/applications/Index', false)
+            ->component('employment/applications/Index', false)
             ->where('applications', fn ($applications) => collect($applications)->pluck('id')->all() === [$draftMatch->id])
         );
     }
@@ -430,7 +513,7 @@ class ApplicationListTest extends TestCase
         ]);
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['search' => 'NoSessionCozq']))
+            ->get(route('admin.employment.applications.index', ['search' => 'NoSessionCozq']))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('applications.0.id', $application->id)
                 ->where('applications.0.has_conversation', false)
@@ -439,6 +522,46 @@ class ApplicationListTest extends TestCase
                 ->where('applications.0.targeted_resume_id', null)
                 ->where('applications.0.resume_version', '2026.9.9')
                 ->where('applications.0.status', 'applied')
+            );
+    }
+
+    public function test_an_application_with_a_session_lists_token_usage_without_cost(): void
+    {
+        $application = Application::factory()->create(['company_name' => 'UsageCozq']);
+        $this->sessionFor($application)->update([
+            'usage_input_tokens' => 10000,
+            'usage_output_tokens' => 2400,
+            'usage_total_tokens' => 12400,
+            'usage_cost_usd' => 0.42,
+            'usage_synced_at' => now(),
+        ]);
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.index', ['search' => 'UsageCozq']))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('applications.0.id', $application->id)
+                ->has('applications.0.usage', fn (Assert $usage) => $usage
+                    ->where('input_tokens', 10000)
+                    ->where('output_tokens', 2400)
+                    ->where('total_tokens', 12400)
+                    ->has('synced_at')
+                    ->missing('cost_usd')
+                )
+            );
+    }
+
+    public function test_a_row_carries_its_last_activity_as_a_timestamp_and_a_humanised_label(): void
+    {
+        $application = Application::factory()->create(['company_name' => 'ActivityCozq']);
+        $updatedAt = now()->subDays(2)->startOfSecond();
+        Application::query()->whereKey($application->id)->update(['updated_at' => $updatedAt]);
+
+        $this->actingAs($this->admin)
+            ->get(route('admin.employment.applications.index', ['search' => 'ActivityCozq']))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('applications.0.id', $application->id)
+                ->where('applications.0.last_activity_at', '2 days ago')
+                ->where('applications.0.last_activity_at_iso', $updatedAt->toIso8601String())
             );
     }
 
@@ -461,7 +584,7 @@ class ApplicationListTest extends TestCase
         AiConversationMessage::query()->whereKey($message->id)->update(['created_at' => now()->subHour()]);
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['search' => 'Orderzq']))
+            ->get(route('admin.employment.applications.index', ['search' => 'Orderzq']))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('applications', fn ($applications) => collect($applications)->pluck('id')->all() === [$chatty->id, $quiet->id, $stale->id])
             );
@@ -472,18 +595,18 @@ class ApplicationListTest extends TestCase
         $application = Application::factory()->create(['company_name' => 'DeletedCozq']);
 
         $this->actingAs($this->admin)
-            ->delete(route('admin.resume.applications.destroy', $application))
-            ->assertRedirect(route('admin.resume.applications.index'))
+            ->delete(route('admin.employment.applications.destroy', $application))
+            ->assertRedirect(route('admin.employment.applications.index'))
             ->assertSessionHas('success');
 
         $this->assertSoftDeleted($application);
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.index', ['search' => 'DeletedCozq']))
+            ->get(route('admin.employment.applications.index', ['search' => 'DeletedCozq']))
             ->assertInertia(fn (Assert $page) => $page->where('applications', []));
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.applications.show', $application))
+            ->get(route('admin.employment.applications.show', $application))
             ->assertNotFound();
     }
 
@@ -497,7 +620,7 @@ class ApplicationListTest extends TestCase
         // We can't fully test the SSE stream, but the status change happens
         // before streaming starts.
         $this->actingAs($this->admin)
-            ->post(route('admin.resume.applications.chat', $application), [
+            ->post(route('admin.employment.applications.chat', $application), [
                 'message' => 'Continuing the conversation',
             ]);
 
@@ -511,7 +634,7 @@ class ApplicationListTest extends TestCase
         $conversation = $this->sessionFor($application);
 
         $this->actingAs($this->admin)
-            ->post(route('admin.resume.applications.chat', $application), [
+            ->post(route('admin.employment.applications.chat', $application), [
                 'message' => 'Hello',
             ]);
 
@@ -523,16 +646,16 @@ class ApplicationListTest extends TestCase
         $application = Application::factory()->create();
 
         $this->actingAs($this->admin)
-            ->post(route('admin.resume.applications.chat', $application), ['message' => 'Hello'])
+            ->post(route('admin.employment.applications.chat', $application), ['message' => 'Hello'])
             ->assertStatus(409)
             ->assertJsonStructure(['message']);
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize', $application), ['tailored_content' => '# Summary'])
+            ->postJson(route('admin.employment.applications.finalize', $application), ['tailored_content' => '# Summary'])
             ->assertStatus(409);
 
         $this->actingAs($this->admin)
-            ->postJson(route('admin.resume.applications.finalize-cover-letter', $application), ['cover_letter_content' => 'Dear team'])
+            ->postJson(route('admin.employment.applications.finalize-cover-letter', $application), ['cover_letter_content' => 'Dear team'])
             ->assertStatus(409);
 
         $this->assertNull($application->fresh()->targeted_resume_id);
@@ -547,17 +670,17 @@ class ApplicationListTest extends TestCase
         $this->actingAs($this->admin)
             ->get('/admin/resume/targeted-builder')
             ->assertStatus(301)
-            ->assertRedirect(route('admin.resume.applications.index'));
+            ->assertRedirect(route('admin.employment.applications.index'));
 
         $this->actingAs($this->admin)
             ->get('/admin/resume/targeted-builder/new')
             ->assertStatus(301)
-            ->assertRedirect(route('admin.resume.applications.create'));
+            ->assertRedirect(route('admin.employment.applications.create'));
 
         $this->actingAs($this->admin)
             ->get("/admin/resume/targeted-builder/{$conversation->id}")
             ->assertStatus(301)
-            ->assertRedirect(route('admin.resume.applications.show', $application));
+            ->assertRedirect(route('admin.employment.applications.show', $application));
 
         $this->actingAs($this->admin)
             ->get("/admin/resume/targeted-builder/{$orphan->id}")

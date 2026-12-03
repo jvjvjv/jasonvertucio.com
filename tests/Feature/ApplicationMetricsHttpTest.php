@@ -138,6 +138,7 @@ class ApplicationMetricsHttpTest extends TestCase
         $before = $this->applied('2001-02-28 23:59:59');
         $after = $this->applied('2001-04-01 00:00:00');
         $this->entry($firstSecond, ApplicationStatus::Rejected, '2001-03-06 00:00:00');
+        $this->entry($lastSecond, ApplicationStatus::Ghosted, '2001-04-30 23:59:59');
         $this->entry($after, ApplicationStatus::Interviewing, '2001-04-11 00:00:00');
         $this->entry($after, ApplicationStatus::Offered, '2001-04-21 00:00:00');
 
@@ -250,25 +251,25 @@ class ApplicationMetricsHttpTest extends TestCase
         $this->applied('2001-03-10 09:00:00');
 
         $visit = $this->actingAs($this->admin)
-            ->from(route('admin.resume.metrics'))
-            ->get(route('admin.resume.metrics', $query));
+            ->from(route('admin.employment.metrics'))
+            ->get(route('admin.employment.metrics', $query));
 
-        $visit->assertRedirect(route('admin.resume.metrics'))->assertSessionHasErrors([$errorKey]);
+        $visit->assertRedirect(route('admin.employment.metrics'))->assertSessionHasErrors([$errorKey]);
         $this->assertStringNotContainsString('totalApplied', (string) $visit->getContent());
 
         $inertia = $this->actingAs($this->admin)
-            ->from(route('admin.resume.metrics'))
-            ->get(route('admin.resume.metrics', $query), [
+            ->from(route('admin.employment.metrics'))
+            ->get(route('admin.employment.metrics', $query), [
                 'X-Inertia' => 'true',
                 'X-Inertia-Version' => (string) app(HandleInertiaRequests::class)->version(Request::create('/')),
                 'X-Requested-With' => 'XMLHttpRequest',
             ]);
 
-        $inertia->assertRedirect(route('admin.resume.metrics'))->assertSessionHasErrors([$errorKey]);
+        $inertia->assertRedirect(route('admin.employment.metrics'))->assertSessionHasErrors([$errorKey]);
         $this->assertStringNotContainsString('totalApplied', (string) $inertia->getContent());
 
         $json = $this->actingAs($this->admin)
-            ->getJson(route('admin.resume.metrics', $query))
+            ->getJson(route('admin.employment.metrics', $query))
             ->assertStatus(422)
             ->assertJsonValidationErrors([$errorKey])
             ->assertJsonMissingPath('kpis')
@@ -284,12 +285,13 @@ class ApplicationMetricsHttpTest extends TestCase
         $this->applied('2001-03-10 09:00:00');
 
         $this->actingAs($this->admin)
-            ->get(route('admin.resume.metrics', ['from' => '1990-01-01', 'to' => '1990-12-31']))
+            ->get(route('admin.employment.metrics', ['from' => '1990-01-01', 'to' => '1990-12-31']))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->component('resume/metrics/Index', false)
+                ->component('employment/metrics/Index', false)
                 ->where('filter', ['range' => 'custom', 'from' => '1990-01-01', 'to' => '1990-12-31'])
                 ->where('ghostedAfterDays', 30)
+                ->where('ghostRateApplicable', true)
                 ->where('kpis', ['totalApplied' => 0, 'responseRate' => null, 'interviewRate' => null, 'offerRate' => null, 'ghostRate' => null])
                 ->where('funnel', fn ($funnel): bool => collect($funnel)->pluck('count', 'stage')->all() === ['applied' => 0, 'interviewing' => 0, 'interviewed' => 0, 'offered' => 0, 'accepted' => 0])
                 ->where('outcomes', [])
@@ -302,7 +304,7 @@ class ApplicationMetricsHttpTest extends TestCase
     public function test_reload_keeps_the_period(): void
     {
         $this->applied('2001-03-10 09:00:00');
-        $url = route('admin.resume.metrics', ['from' => '2001-03-01', 'to' => '2001-03-31']);
+        $url = route('admin.employment.metrics', ['from' => '2001-03-01', 'to' => '2001-03-31']);
 
         $first = $this->metricsAt($url);
         $second = $this->metricsAt($url);
@@ -310,7 +312,7 @@ class ApplicationMetricsHttpTest extends TestCase
         $this->assertSame(['range' => 'custom', 'from' => '2001-03-01', 'to' => '2001-03-31'], $first['filter']);
         $this->assertEquals($first, $second);
 
-        $preset = route('admin.resume.metrics', ['range' => '90d']);
+        $preset = route('admin.employment.metrics', ['range' => '90d']);
 
         $this->assertSame('90d', $this->metricsAt($preset)['filter']['range']);
         $this->assertEquals($this->metricsAt($preset), $this->metricsAt($preset));
@@ -351,6 +353,42 @@ class ApplicationMetricsHttpTest extends TestCase
     }
 
     // ---------------------------------------------------------------------
+    // Requirement: Ghosted rate availability
+    // ---------------------------------------------------------------------
+
+    /**
+     * @return array<string, array{0: array<string, string>, 1: bool}>
+     */
+    public static function ghostRateAvailabilityProvider(): array
+    {
+        return [
+            'last 30 days' => [['range' => '30d'], false],
+            'last 90 days' => [['range' => '90d'], true],
+            'this year' => [['range' => 'ytd'], true],
+            'all time' => [[], true],
+            'custom from on the threshold date' => [['from' => '2001-06-01'], false],
+            'custom from after the threshold date' => [['from' => '2001-06-20', 'to' => '2001-06-30'], false],
+            'custom from a day before the threshold date' => [['from' => '2001-05-31', 'to' => '2001-07-01'], true],
+            'custom to only' => [['to' => '2001-07-01'], true],
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $query
+     */
+    #[DataProvider('ghostRateAvailabilityProvider')]
+    public function test_ghost_rate_availability(array $query, bool $applicable): void
+    {
+        $this->applied('2001-06-25 09:00:00');
+
+        $metrics = $this->metrics($query);
+
+        $this->assertSame($applicable, $metrics['ghostRateApplicable']);
+        $this->assertSame($applicable, $metrics['kpis']['ghostRate'] !== null);
+        $this->assertNotNull($metrics['kpis']['responseRate']);
+    }
+
+    // ---------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------
 
@@ -362,7 +400,7 @@ class ApplicationMetricsHttpTest extends TestCase
      */
     private function metrics(array $query = []): array
     {
-        return $this->metricsAt(route('admin.resume.metrics', $query));
+        return $this->metricsAt(route('admin.employment.metrics', $query));
     }
 
     /**
@@ -376,12 +414,12 @@ class ApplicationMetricsHttpTest extends TestCase
             ->get($url)
             ->assertOk()
             ->assertInertia(function (Assert $page) use (&$props): Assert {
-                $props = $page->component('resume/metrics/Index', false)->toArray()['props'];
+                $props = $page->component('employment/metrics/Index', false)->toArray()['props'];
 
                 return $page;
             });
 
-        return array_intersect_key($props, array_flip(['ghostedAfterDays', 'kpis', 'funnel', 'outcomes', 'overTime', 'cycleTimes', 'timeline', 'filter']));
+        return array_intersect_key($props, array_flip(['ghostedAfterDays', 'ghostRateApplicable', 'kpis', 'funnel', 'outcomes', 'overTime', 'cycleTimes', 'timeline', 'filter']));
     }
 
     private function applied(string $occurredAt): Application

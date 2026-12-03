@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Enums\ApplicationStatus;
+use App\Enums\FollowUpStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ApplyApplicationRequest;
 use App\Http\Requests\StoreApplicationRequest;
@@ -15,6 +16,7 @@ use App\Models\RoleIntel;
 use App\Models\TargetedResume;
 use App\Services\AiSession\SessionSystemSwitcher;
 use App\Services\ApplicationService;
+use App\Services\CompanyGhostingTally;
 use App\Services\TargetedResumeSystems;
 use App\Support\AnalysisSystemGuard;
 use App\Support\ApplicationPayload;
@@ -41,6 +43,7 @@ class ApplicationController extends Controller
     public function __construct(
         private ApplicationService $applicationService,
         private ApplicationPayload $payload,
+        private CompanyGhostingTally $ghosting,
     ) {}
 
     /**
@@ -62,6 +65,7 @@ class ApplicationController extends Controller
                     ->withLastMessageAt()
                     ->withCount(['messages' => fn ($messages) => $messages->where('role', '!=', 'system')]),
             ])
+            ->withExists(['followUps as has_pending_follow_up' => fn (Builder $followUps) => $followUps->where('status', FollowUpStatus::Pending->value)])
             ->when($statuses !== [], fn (Builder $query) => $query->whereIn('status', $statuses))
             ->when($usesTargetedResume === self::USES_TARGETED_RESUME_YES, fn (Builder $query) => $query->whereNotNull('targeted_resume_id'))
             ->when($usesTargetedResume === self::USES_TARGETED_RESUME_NO, fn (Builder $query) => $query->whereNull('targeted_resume_id'))
@@ -78,9 +82,10 @@ class ApplicationController extends Controller
             ->values();
 
         $companyIntel = $this->companyIntelByName($applications);
-        $applications = $applications->map(fn (Application $application): array => $this->listRow($application, $companyIntel));
+        $ghostingTally = $this->ghosting->forApplications($applications);
+        $applications = $applications->map(fn (Application $application): array => $this->listRow($application, $companyIntel, $ghostingTally[$application->id] ?? 0));
 
-        return Inertia::render('resume/applications/Index', [
+        return Inertia::render('employment/applications/Index', [
             'applications' => $applications,
             'allStatuses' => array_map(
                 fn (ApplicationStatus $status): array => ['value' => $status->value, 'label' => ucfirst($status->value)],
@@ -91,7 +96,6 @@ class ApplicationController extends Controller
                 'uses_targeted_resume' => $usesTargetedResume,
                 'search' => $search,
             ],
-            'ghostedAfterDays' => (int) config('resume.ghosted_after_days'),
         ]);
     }
 
@@ -100,7 +104,7 @@ class ApplicationController extends Controller
      */
     public function create(): InertiaResponse
     {
-        return Inertia::render('resume/applications/Create', [
+        return Inertia::render('employment/applications/Create', [
             'systems' => $this->payload->selectableSystems(),
             'defaultSystemId' => AiSystem::defaultForFeature('targeted-resume')?->id,
             'coverLetterDefaultId' => AiSystem::defaultForFeature('cover-letter')?->id,
@@ -145,7 +149,7 @@ class ApplicationController extends Controller
 
         return response()->json([
             'application_id' => $application->id,
-            'redirect' => route('admin.resume.applications.show', $application),
+            'redirect' => route('admin.employment.applications.show', $application),
         ]);
     }
 
@@ -162,7 +166,7 @@ class ApplicationController extends Controller
             'targetedResume.resumeVersion:id,version',
             'conversation.aiSystem',
             'conversation.messages',
-            'roleIntel:id,application_id,status',
+            'roleIntel:id,application_id,status,company_id',
         ]);
 
         $conversation = $application->conversation;
@@ -172,7 +176,7 @@ class ApplicationController extends Controller
             && $messages->where('role', 'assistant')->isEmpty()
             && (bool) data_get($conversation->context, 'auto_start_pending', false);
 
-        return Inertia::render('resume/applications/Show', [
+        return Inertia::render('employment/applications/Show', [
             'application' => [
                 'id' => $application->id,
                 'status' => $application->status->value,
@@ -183,6 +187,7 @@ class ApplicationController extends Controller
                 'job_url' => $application->jobUrl?->url,
                 'fit_score' => $application->fit_score,
                 'fit_summary' => $application->fit_summary,
+                'ghosting' => $this->ghosting->summary($application->fit_score, $this->ghosting->forApplication($application)),
                 'resume_version' => $application->resumeVersion ? [
                     'id' => $application->resumeVersion->id,
                     'version' => $application->resumeVersion->version,
@@ -220,7 +225,7 @@ class ApplicationController extends Controller
             'currentResumeVersionId' => ResumeVersion::current()->value('id'),
             'systems' => $this->payload->selectableSystems(),
             'defaultSystemId' => AiSystem::defaultForFeature('targeted-resume')?->id,
-            'ghostedAfterDays' => (int) config('resume.ghosted_after_days'),
+            'followUps' => $this->payload->followUpState($application),
         ]);
     }
 
@@ -234,6 +239,7 @@ class ApplicationController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Application details updated.',
+            'follow_ups' => $this->payload->followUpState($application),
         ]);
     }
 
@@ -261,7 +267,7 @@ class ApplicationController extends Controller
         return response()->json([
             'success' => true,
             'status' => $application->status->value,
-            'redirect' => route('admin.resume.applications.index'),
+            'redirect' => route('admin.employment.applications.index'),
         ]);
     }
 
@@ -272,7 +278,7 @@ class ApplicationController extends Controller
     {
         $this->applicationService->delete($application);
 
-        return redirect()->route('admin.resume.applications.index')
+        return redirect()->route('admin.employment.applications.index')
             ->with('success', 'Application deleted.');
     }
 
@@ -326,13 +332,16 @@ class ApplicationController extends Controller
      *     location: ?string,
      *     status: string,
      *     fit_score: ?int,
+     *     ghosting: array{count: int, penalty: int, adjusted_fit_score: ?int},
      *     resume_version: ?string,
      *     targeted_resume_id: ?int,
      *     has_conversation: bool,
      *     messages_count: ?int,
-     *     usage: ?array{input_tokens: ?int, output_tokens: ?int, total_tokens: ?int, cost_usd: ?float, synced_at: ?string},
+     *     usage: ?array{input_tokens: ?int, output_tokens: ?int, total_tokens: ?int, synced_at: ?string},
      *     latest_status_update: ?array{status: string, occurred_at: ?string},
-     *     last_activity_at: ?string
+     *     last_activity_at: ?string,
+     *     last_activity_at_iso: ?string,
+     *     has_pending_follow_up: bool
      * }
      */
     /**
@@ -397,10 +406,11 @@ class ApplicationController extends Controller
     /**
      * @param  array<string, RoleIntel>  $companyIntel
      */
-    private function listRow(Application $application, array $companyIntel = []): array
+    private function listRow(Application $application, array $companyIntel = [], int $ghostingTally = 0): array
     {
         $conversation = $application->conversation;
         $latestStatusUpdate = $application->latestStatusUpdate;
+        $lastActivityAt = $this->lastActivityAt($application);
 
         return [
             'id' => $application->id,
@@ -409,6 +419,7 @@ class ApplicationController extends Controller
             'location' => $application->location,
             'status' => $application->status->value,
             'fit_score' => $application->fit_score,
+            'ghosting' => $this->ghosting->summary($application->fit_score, $ghostingTally),
             'resume_version' => $application->resumeVersion?->version,
             'targeted_resume_id' => $application->targeted_resume_id,
             'has_conversation' => $conversation !== null,
@@ -418,8 +429,10 @@ class ApplicationController extends Controller
                 'status' => $latestStatusUpdate->status->value,
                 'occurred_at' => $latestStatusUpdate->occurred_at?->toDateString(),
             ] : null,
-            'last_activity_at' => $this->lastActivityAt($application)?->diffForHumans(),
+            'last_activity_at' => $lastActivityAt?->diffForHumans(),
+            'last_activity_at_iso' => $lastActivityAt?->toIso8601String(),
             'intel' => $this->intelCell($application, $companyIntel),
+            'has_pending_follow_up' => (bool) $application->has_pending_follow_up,
         ];
     }
 

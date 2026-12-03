@@ -22,7 +22,7 @@ import ResponsiveButton from "@/components/ResponsiveButton";
 import useConfirmDialog from "@/hooks/useConfirmDialog";
 
 const LIST_URL = "/admin/resume/targeted-resumes";
-const NEW_SESSION_URL = "/admin/resume/applications/new";
+const NEW_SESSION_URL = "/admin/employment/applications/new";
 const EM_DASH = "—";
 
 interface TargetedResumeRow {
@@ -45,7 +45,7 @@ interface IndexProps {
 }
 
 function applicationUrl(row: TargetedResumeRow): string {
-    return `/admin/resume/applications/${row.application_id}`;
+    return `/admin/employment/applications/${row.application_id}`;
 }
 
 const columns: ColumnDef<TargetedResumeRow>[] = [
@@ -175,19 +175,18 @@ export default function Index({ targetedResumes, filters }: IndexProps) {
                 >
                     <ChatIcon fontSize="small" />
                 </IconButton>
-                {row.can_discard ? (
-                    <IconButton
-                        size="small"
-                        color="error"
-                        title="Discard targeted resume"
-                        aria-label="Discard targeted resume"
-                        onClick={() => {
-                            handleDiscard(row);
-                        }}
-                    >
-                        <DeleteOutlineIcon fontSize="small" />
-                    </IconButton>
-                ) : null}
+                <IconButton
+                    size="small"
+                    color="error"
+                    title="Discard targeted resume"
+                    aria-label="Discard targeted resume"
+                    disabled={!row.can_discard}
+                    onClick={() => {
+                        handleDiscard(row);
+                    }}
+                >
+                    <DeleteOutlineIcon fontSize="small" />
+                </IconButton>
             </Box>
         );
     };

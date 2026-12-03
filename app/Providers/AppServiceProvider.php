@@ -4,21 +4,20 @@ namespace App\Providers;
 
 use App\Contracts\ResumeDataServiceContract;
 use App\Events\MediaPlaybackMilestoneReached;
-use App\Events\UserSecurityMethodRemoved;
-use App\Listeners\AlertUserOfSecurityDowngrade;
-use App\Listeners\Auth\DetectTwoFactorSecurityDowngrade;
 use App\Listeners\FlushBlogFeedCache;
 use App\Listeners\FlushPublicMcpBlogCache;
 use App\Listeners\InvalidateCurrentlyWatchingCache;
-use App\Listeners\LogSecurityAuditEntry;
 use App\Listeners\LogSocialPostStub;
 use App\Listeners\RecordMcpClientIdentity;
 use App\Listeners\RecordRecentlyFinishedMedia;
+use App\Mcp\Tools\SaveBlogPostTool;
 use App\Models\AiChatBot;
 use App\Models\Comment;
+use App\Models\IpBan;
 use App\Models\ResumeVersion;
 use App\Models\User;
 use App\Observers\CommentObserver;
+use App\Observers\IpBanObserver;
 use App\Services\Mcp\PublicMcpCache;
 use App\Services\Mcp\TargetedResumeToolRegistry;
 use App\Services\TargetedResumeService;
@@ -38,7 +37,6 @@ use Illuminate\Support\ServiceProvider;
 use Jvjvjv\CodeTalker\CodeTalkerServiceProvider;
 use Jvjvjv\CodeTalker\Services\Conversation\CodeTalkerConversationStore;
 use Laravel\Ai\Contracts\ConversationStore;
-use Laravel\Fortify\Events\TwoFactorAuthenticationDisabled;
 use Laravel\Mcp\Events\SessionInitialized;
 
 class AppServiceProvider extends ServiceProvider
@@ -59,6 +57,7 @@ class AppServiceProvider extends ServiceProvider
     {
         Schema::defaultStringLength(191);
         Comment::observe(CommentObserver::class);
+        IpBan::observe(IpBanObserver::class);
 
         // The one definition of "may moderate comments". `moderate-comments`
         // is an ability, not a permission: Keystone's Gate::before answers
@@ -68,10 +67,18 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('moderate-comments', fn (User $user): bool => $user->hasPermissionTo('manage-comments')
             || $user->hasPermissionTo('manage-blog'));
 
+        // Who may open the Site Settings hub. Also an ability, not a
+        // permission, for the same reason as above.
+        Gate::define('view-site-settings', fn (User $user): bool => $user->hasPermissionTo('edit-settings')
+            || $user->hasPermissionTo('view-roles'));
+
         RateLimiter::for('comments', function (Request $request) {
             return Limit::perMinute(config('comments.rate_limit_per_minute'))
                 ->by($request->header('CF-Connecting-IP') ?? $request->ip());
         });
+
+        RateLimiter::for('federated-login', fn (Request $request) => Limit::perMinute(20)
+            ->by('federated-login:'.($request->header('CF-Connecting-IP') ?? $request->ip())));
 
         RateLimiter::for('posts-ingest', fn (Request $request) => Limit::perMinute((int) config('posts-ingest.rate_limit_per_minute'))
             ->by($request->header('CF-Connecting-IP') ?? $request->ip()));
@@ -96,10 +103,19 @@ class AppServiceProvider extends ServiceProvider
             if ($user !== null) {
                 $token = $user->currentAccessToken()?->getKey() ?? $user->getAuthIdentifier();
 
-                return [
+                $limits = [
                     Limit::perMinute(config('mcp-server.limits.token.per_minute'))->by("mcp-token-minute:{$token}"),
                     Limit::perDay(config('mcp-server.limits.token.per_day'))->by("mcp-token-day:{$token}"),
                 ];
+
+                // The one write tool gets a tighter ceiling of its own, on top
+                // of the token's ordinary limits.
+                if ($request->json('method') === 'tools/call' && $request->json('params.name') === SaveBlogPostTool::NAME) {
+                    $limits[] = Limit::perMinute(config('mcp-server.limits.write.per_minute'))->by("mcp-write-minute:{$token}");
+                    $limits[] = Limit::perDay(config('mcp-server.limits.write.per_day'))->by("mcp-write-day:{$token}");
+                }
+
+                return $limits;
             }
 
             $address = $request->header('CF-Connecting-IP') ?? $request->ip();
@@ -146,11 +162,6 @@ class AppServiceProvider extends ServiceProvider
         Event::listen(MediaPlaybackMilestoneReached::class, RecordRecentlyFinishedMedia::class);
         Event::listen(MediaPlaybackMilestoneReached::class, InvalidateCurrentlyWatchingCache::class);
         Event::listen(MediaPlaybackMilestoneReached::class, LogSocialPostStub::class);
-
-        Event::listen(TwoFactorAuthenticationDisabled::class, DetectTwoFactorSecurityDowngrade::class);
-
-        Event::listen(UserSecurityMethodRemoved::class, LogSecurityAuditEntry::class);
-        Event::listen(UserSecurityMethodRemoved::class, AlertUserOfSecurityDowngrade::class);
 
         // Force HTTPS in local development when using local-ssl-proxy
         if (app()->environment('dev') && request()->getHost() === 'localhost') {

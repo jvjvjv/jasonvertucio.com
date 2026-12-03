@@ -44,6 +44,21 @@ Route::middleware(['auth', 'can:manage-unauthenticated-viewers', HandleInertiaRe
 
         // Site settings (navigation links)
         Route::get('/site-settings', [SiteSettingsController::class, 'edit'])->name('site-settings.edit');
+
+        // Tokens and shared components on sample data, for design review. Linked from nowhere.
+        Route::get('/design-reference', [AdminController::class, 'designReference'])
+            ->middleware('can:edit-settings')
+            ->name('design-reference');
+    });
+
+// Site Settings hub - gated on the `view-site-settings` gate (defined in
+// AppServiceProvider: edit-settings or view-roles) rather than the permission
+// above, since the roles page it links to doesn't require that permission.
+Route::middleware(['auth', 'can:view-site-settings', HandleInertiaRequests::class])
+    ->prefix('admin')
+    ->name('admin.')
+    ->group(function () {
+        Route::get('/settings', [AdminController::class, 'settingsHub'])->name('settings.index');
     });
 
 // Comment moderation - gated on the `moderate-comments` gate (defined in
@@ -65,4 +80,7 @@ Route::middleware(['auth', 'can:moderate-comments', HandleInertiaRequests::class
         Route::post('/comments/{comment}/spam', [CommentModerationController::class, 'markSpam'])->name('comments.spam');
         Route::post('/comments/{comment}/not-spam', [CommentModerationController::class, 'markNotSpam'])->name('comments.not-spam');
         Route::delete('/comments/{comment}', [CommentModerationController::class, 'destroy'])->name('comments.destroy');
+        Route::post('/comments/{comment}/ban-ip', [CommentModerationController::class, 'banIp'])
+            ->middleware('can:manage-blog')
+            ->name('comments.ban-ip');
     });

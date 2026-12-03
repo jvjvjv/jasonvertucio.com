@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Enums\ApplicationStatus;
 use App\Models\Application;
 use App\Models\ApplicationStatusUpdate;
-use App\Support\ApplicationStatusResolver;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -14,8 +13,8 @@ class ApplicationMetricsService
 {
     /**
      * Progressive pipeline stages in funnel order. Each maps to a rank used to
-     * determine how far an application advanced. "rejected" is an off-ramp and
-     * has no rank.
+     * determine how far an application advanced. "rejected" and "withdrawn"
+     * are off-ramps and have no rank.
      *
      * @var array<string, int>
      */
@@ -32,11 +31,13 @@ class ApplicationMetricsService
      * to the applications applied to within a period. Both ends are whole
      * days and inclusive; either may be left open. The period is applied
      * before any section is computed, so every section agrees on which
-     * applications it covers. "Ghosted" is still judged against the real
-     * present, not the end of the period.
+     * applications it covers. "Ghosted" is the stored status, as of today
+     * rather than the end of the period, and the ghost rate is withheld for
+     * a period too recent for anything in it to have gone ghosted.
      *
      * @return array{
      *     ghostedAfterDays: int,
+     *     ghostRateApplicable: bool,
      *     kpis: array<string, mixed>,
      *     funnel: array<int, array{stage: string, label: string, count: int}>,
      *     outcomes: array<int, array{outcome: string, label: string, count: int}>,
@@ -50,16 +51,30 @@ class ApplicationMetricsService
         $ghostedAfterDays = (int) config('resume.ghosted_after_days');
 
         $applications = $this->appliedWithin($this->appliedApplications(), $from, $to);
+        $ghostRateApplicable = $this->ghostRateApplicable($from, $ghostedAfterDays);
 
         return [
             'ghostedAfterDays' => $ghostedAfterDays,
-            'kpis' => $this->kpis($applications, $ghostedAfterDays),
+            'ghostRateApplicable' => $ghostRateApplicable,
+            'kpis' => $this->kpis($applications, $ghostRateApplicable),
             'funnel' => $this->funnel($applications),
-            'outcomes' => $this->outcomes($applications, $ghostedAfterDays),
+            'outcomes' => $this->outcomes($applications),
             'overTime' => $this->overTime($applications),
             'cycleTimes' => $this->cycleTimes($applications),
-            'timeline' => $this->timeline($applications, $ghostedAfterDays),
+            'timeline' => $this->timeline($applications),
         ];
+    }
+
+    /**
+     * Whether a period starting at `$from` can hold applications that have
+     * gone ghosted. Judged by whole days, as periods are: one starting on or
+     * after the threshold date is too recent, even though an application from
+     * the morning of that first day may already be past the cutoff.
+     */
+    private function ghostRateApplicable(?CarbonInterface $from, int $ghostedAfterDays): bool
+    {
+        return $from === null
+            || $from->copy()->startOfDay()->lessThan(Carbon::today()->subDays($ghostedAfterDays));
     }
 
     /**
@@ -143,10 +158,13 @@ class ApplicationMetricsService
     }
 
     /**
-     * The bucketed outcome for the donut: accepted, rejected, ghosted, or
-     * in_progress.
+     * The bucketed outcome for the donut: accepted, rejected, withdrawn,
+     * ghosted, or in_progress. The employer's decision outranks a withdrawal
+     * should a history ever hold both. Ghosted is the latest entry, so an
+     * application whose company replied after going quiet is judged by the
+     * reply.
      */
-    private function outcome(Application $application, int $ghostedAfterDays): string
+    private function outcome(Application $application): string
     {
         $statuses = $this->statusValues($application);
 
@@ -158,22 +176,18 @@ class ApplicationMetricsService
             return 'rejected';
         }
 
-        $latest = $application->statusUpdates->last();
+        if (in_array('withdrawn', $statuses, true)) {
+            return 'withdrawn';
+        }
 
-        $display = ApplicationStatusResolver::resolve(
-            $latest?->status->value,
-            $latest?->occurred_at,
-            $ghostedAfterDays,
-        );
-
-        return $display === ApplicationStatusResolver::GHOSTED ? 'ghosted' : 'in_progress';
+        return $application->statusUpdates->last()?->status === ApplicationStatus::Ghosted ? 'ghosted' : 'in_progress';
     }
 
     /**
      * @param  Collection<int, Application>  $applications
      * @return array<string, mixed>
      */
-    private function kpis(Collection $applications, int $ghostedAfterDays): array
+    private function kpis(Collection $applications, bool $ghostRateApplicable): array
     {
         $total = $applications->count();
 
@@ -191,14 +205,14 @@ class ApplicationMetricsService
             || in_array('rejected', $this->statusValues($r), true))->count();
         $interviewed = $applications->filter(fn (Application $r) => $this->maxRank($r) >= 2)->count();
         $offered = $applications->filter(fn (Application $r) => $this->maxRank($r) >= 4)->count();
-        $ghosted = $applications->filter(fn (Application $r) => $this->outcome($r, $ghostedAfterDays) === 'ghosted')->count();
+        $ghosted = $applications->filter(fn (Application $r) => $this->outcome($r) === 'ghosted')->count();
 
         return [
             'totalApplied' => $total,
             'responseRate' => $this->rate($responded, $total),
             'interviewRate' => $this->rate($interviewed, $total),
             'offerRate' => $this->rate($offered, $total),
-            'ghostRate' => $this->rate($ghosted, $total),
+            'ghostRate' => $ghostRateApplicable ? $this->rate($ghosted, $total) : null,
         ];
     }
 
@@ -229,17 +243,18 @@ class ApplicationMetricsService
      * @param  Collection<int, Application>  $applications
      * @return array<int, array{outcome: string, label: string, count: int}>
      */
-    private function outcomes(Collection $applications, int $ghostedAfterDays): array
+    private function outcomes(Collection $applications): array
     {
         $labels = [
             'accepted' => 'Accepted',
             'in_progress' => 'In progress',
             'rejected' => 'Rejected',
+            'withdrawn' => 'Withdrawn',
             'ghosted' => 'Ghosted',
         ];
 
         $counts = $applications
-            ->groupBy(fn (Application $r) => $this->outcome($r, $ghostedAfterDays))
+            ->groupBy(fn (Application $r) => $this->outcome($r))
             ->map->count();
 
         return collect($labels)
@@ -291,7 +306,7 @@ class ApplicationMetricsService
             }
 
             $firstResponse = $application->statusUpdates
-                ->first(fn (ApplicationStatusUpdate $u) => $u->status->value !== 'applied');
+                ->first(fn (ApplicationStatusUpdate $u) => ! in_array($u->status->value, ['applied', 'withdrawn', 'ghosted'], true));
 
             if ($firstResponse !== null) {
                 $toResponse[] = $appliedAt->diffInDays($firstResponse->occurred_at);
@@ -323,12 +338,12 @@ class ApplicationMetricsService
      * @param  Collection<int, Application>  $applications
      * @return array<int, array<string, mixed>>
      */
-    private function timeline(Collection $applications, int $ghostedAfterDays): array
+    private function timeline(Collection $applications): array
     {
         $now = Carbon::now();
 
         return $applications
-            ->map(function (Application $application) use ($ghostedAfterDays, $now) {
+            ->map(function (Application $application) use ($now) {
                 $appliedAt = $this->appliedAt($application);
 
                 if ($appliedAt === null) {
@@ -336,7 +351,7 @@ class ApplicationMetricsService
                 }
 
                 $updates = $application->statusUpdates->values();
-                $outcome = $this->outcome($application, $ghostedAfterDays);
+                $outcome = $this->outcome($application);
                 $segments = [];
 
                 foreach ($updates as $index => $update) {
@@ -350,9 +365,6 @@ class ApplicationMetricsService
                         $to = $from;
                     } else {
                         $to = $now;
-                        if ($outcome === 'ghosted') {
-                            $status = ApplicationStatusResolver::GHOSTED;
-                        }
                     }
 
                     $segments[] = [

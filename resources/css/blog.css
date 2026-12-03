@@ -19,9 +19,12 @@
     }
 
     .blog__body {
-        h1 { @apply text-2xl; }
-        h2 { @apply text-xl; }
-        h3 { @apply text-lg; }
+        @apply font-prose;
+
+        h1 { @apply font-sans text-2xl; }
+        h2 { @apply font-sans text-xl; }
+        h3 { @apply font-sans text-lg; }
+        h4 { @apply font-sans text-lg; }
         code {
             white-space: pre-wrap;
         }
@@ -67,6 +70,14 @@
 
         iframe {
             margin: 0 auto;
+        }
+
+        pre {
+            @apply border border-primary p-2;
+            box-shadow: inset 0 0 8px var(--color-primary);
+            text-wrap: auto;
+            text-wrap: stable;
+            text-wrap: balance;
         }
 
         .canvas-post-body-image {
@@ -140,7 +151,7 @@
     }
 
     blockquote {
-        @apply my-4 border-s-4 border-secondary bg-gray-50 px-4 py-3;
+        @apply my-4 px-4 py-3 border-s-4 border-secondary bg-gray-50 font-bold;
         p {
             @apply my-0;
         }

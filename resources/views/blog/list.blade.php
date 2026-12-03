@@ -4,6 +4,8 @@
 
 @section('main')
 
+  <x-breadcrumbs :items="$breadcrumbs" />
+
   @if (sizeof($list) > 0)
   <div class="max-w-7xl mx-auto px-4 my-5">
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -40,7 +42,7 @@
         <a href="/blog/{{ $list_item['slug'] }}" class="text-primary hover:text-secondary">Read</a>
         @ifcanvasauthenticated
         <a href="/{{ config('canvas.path') }}/posts/{{ $list_item['id'] }}/stats" class="ml-3 text-primary hover:text-secondary">Stats</a>
-        <a href="/{{ config('canvas.path') }}/posts/{{ $list_item['id'] }}/edit" class="ml-3 text-primary hover:text-secondary">Edit</a>
+        <a href="/{{ config('canvas.path') }}/posts/{{ $list_item['id'] }}" class="ml-3 text-primary hover:text-secondary">Edit</a>
         @endifcanvasauthenticated
       </div>
     </div>

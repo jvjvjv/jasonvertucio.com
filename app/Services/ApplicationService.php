@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\ApplicationStatus;
+use App\Enums\FollowUpDiscardReason;
 use App\Exceptions\ApplicationAlreadyHasConversationException;
 use App\Exceptions\ApplicationInPipelineException;
 use App\Exceptions\ApplicationStatusUpdateMismatchException;
@@ -28,9 +29,18 @@ use Jvjvjv\CodeTalker\Models\AiSystem;
  */
 class ApplicationService
 {
+    /**
+     * Statuses that wait on the employer, and so become ghosted when the
+     * employer stays silent past the threshold.
+     *
+     * @var list<ApplicationStatus>
+     */
+    public const array GHOSTABLE_STATUSES = [ApplicationStatus::Applied, ApplicationStatus::Interviewed];
+
     public function __construct(
         private TargetedResumeService $targetedResumeService,
         private CompanyIntelService $companyIntel,
+        private ApplicationFollowUpService $followUps,
     ) {}
 
     /**
@@ -187,6 +197,7 @@ class ApplicationService
     /**
      * Update the job details. Only the keys present are touched. `title` is
      * the AI session's title and is ignored for an application without one.
+     * Switching follow-ups off discards any pending draft.
      *
      * @param  array{
      *     title?: ?string,
@@ -196,7 +207,8 @@ class ApplicationService
      *     job_description?: ?string,
      *     job_url_id?: ?string,
      *     fit_score?: ?int,
-     *     fit_summary?: ?string
+     *     fit_summary?: ?string,
+     *     follow_ups_enabled?: bool
      * }  $details
      */
     public function updateDetails(Application $application, array $details): Application
@@ -216,6 +228,14 @@ class ApplicationService
                 $application->unsetRelation('jobUrl');
             }
 
+            if (array_key_exists('follow_ups_enabled', $details)) {
+                $application->follow_ups_enabled = (bool) $details['follow_ups_enabled'];
+
+                if (! $application->follow_ups_enabled) {
+                    $this->followUps->discardPending($application, FollowUpDiscardReason::Disabled);
+                }
+            }
+
             return $this->targetedResumeService->updateConversationMetadata($application, $details);
         });
     }
@@ -223,7 +243,9 @@ class ApplicationService
     /**
      * Add a status-history entry and move the application to its status.
      * Which status may follow which is advisory ({@see ApplicationStatus::allowedNext()}
-     * drives the choices offered); only a terminal application refuses.
+     * drives the choices offered); only a terminal application refuses. A
+     * pending follow-up draft was written against the old facts, so it is
+     * discarded.
      *
      * @throws NonPipelineStatusException
      * @throws TerminalApplicationException
@@ -251,12 +273,64 @@ class ApplicationService
             $application->save();
             $application->unsetRelation('statusUpdates')->unsetRelation('latestStatusUpdate');
 
+            $this->followUps->discardPending($application, FollowUpDiscardReason::Superseded);
+
             if ($status === ApplicationStatus::Applied) {
                 DB::afterCommit(fn () => $this->companyIntel->autoStart($application));
             }
 
             return $statusUpdate;
         });
+    }
+
+    /**
+     * Mark an application ghosted when it has sat in a status that waits on
+     * the employer for longer than `$days`. The `ghosted` entry is dated the
+     * day the threshold was crossed, not today, so the history says when the
+     * silence began. The row is locked and the conditions re-checked first,
+     * so an entry added meanwhile, or a second run, leaves it alone.
+     *
+     * When it marks, `$application` is refreshed from the locked row, so any
+     * unsaved changes on it are discarded. Pass a clean model.
+     *
+     * @return ApplicationStatusUpdate|null the new entry, or null when the
+     *                                      application is not (or no longer) silent
+     */
+    public function markGhosted(Application $application, int $days): ?ApplicationStatusUpdate
+    {
+        return DB::transaction(function () use ($application, $days): ?ApplicationStatusUpdate {
+            $locked = Application::query()->whereKey($application->getKey())->lockForUpdate()->first();
+
+            if ($locked === null || ! in_array($locked->status, self::GHOSTABLE_STATUSES, true)) {
+                return null;
+            }
+
+            $latest = $locked->latestStatusUpdate()->first();
+
+            if ($latest === null || ! $latest->occurred_at->lessThan(now()->subDays($days))) {
+                return null;
+            }
+
+            $statusUpdate = $this->addStatusUpdate(
+                $locked,
+                ApplicationStatus::Ghosted,
+                self::ghostedNote($days),
+                $latest->occurred_at->copy()->addDays($days),
+            );
+
+            $application->setRawAttributes($locked->getAttributes(), true);
+            $application->unsetRelation('statusUpdates')->unsetRelation('latestStatusUpdate');
+
+            return $statusUpdate;
+        });
+    }
+
+    /**
+     * The note on an entry the daily run recorded.
+     */
+    public static function ghostedNote(int $days): string
+    {
+        return "Marked ghosted automatically after {$days} days with no update.";
     }
 
     /**
