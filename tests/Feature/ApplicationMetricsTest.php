@@ -523,10 +523,6 @@ class ApplicationMetricsTest extends TestCase
     }
 
     // ---------------------------------------------------------------------
-    // Helpers
-    // ---------------------------------------------------------------------
-
-    // ---------------------------------------------------------------------
     // Requirement: Withdrawn applications in metrics
     // ---------------------------------------------------------------------
 
@@ -678,6 +674,109 @@ class ApplicationMetricsTest extends TestCase
         $this->assertSame(['status' => 'ghosted', 'from' => $ghostedAt, 'to' => now()->toIso8601String()], $row['segments'][1]);
     }
 
+    // ---------------------------------------------------------------------
+    // Requirement: Pipeline funnel shows ghosted applications
+    // ---------------------------------------------------------------------
+
+    public function test_funnel_counts_an_application_ghosted_after_applying(): void
+    {
+        $silent = Application::factory()->applied(Carbon::parse('2001-03-01 09:00:00'))->create();
+        $this->entry($silent, ApplicationStatus::Ghosted, '2001-03-31 09:00:00');
+        Application::factory()->applied(Carbon::parse('2001-03-02 09:00:00'))->create();
+        Application::factory()->applied(Carbon::parse('2001-03-03 09:00:00'))->create();
+
+        $metrics = $this->year2001();
+
+        $this->assertSame(3, $this->funnelCounts($metrics)['applied']);
+        $this->assertSame(
+            ['applied' => 1, 'interviewing' => 0, 'interviewed' => 0, 'offered' => 0, 'accepted' => 0],
+            $this->funnelGhostedCounts($metrics),
+        );
+    }
+
+    public function test_funnel_counts_an_application_ghosted_after_an_interview_in_every_stage_it_reached(): void
+    {
+        $application = Application::factory()->applied(Carbon::parse('2001-03-01 09:00:00'))->create();
+        $this->entry($application, ApplicationStatus::Interviewing, '2001-03-06 09:00:00');
+        $this->entry($application, ApplicationStatus::Interviewed, '2001-03-10 09:00:00');
+        $this->entry($application, ApplicationStatus::Ghosted, '2001-04-09 09:00:00');
+
+        $this->assertSame(
+            ['applied' => 1, 'interviewing' => 1, 'interviewed' => 1, 'offered' => 0, 'accepted' => 0],
+            $this->funnelGhostedCounts($this->year2001()),
+        );
+    }
+
+    public function test_funnel_does_not_count_a_company_that_replied_after_ghosting(): void
+    {
+        $application = Application::factory()->applied(Carbon::parse('2001-03-01 09:00:00'))->create();
+        $this->entry($application, ApplicationStatus::Ghosted, '2001-03-31 09:00:00');
+        $this->entry($application, ApplicationStatus::Interviewing, '2001-04-12 09:00:00');
+
+        $metrics = $this->year2001();
+
+        $this->assertSame(1, $this->funnelCounts($metrics)['applied']);
+        $this->assertSame(1, $this->funnelCounts($metrics)['interviewing']);
+        $this->assertSame(
+            ['applied' => 0, 'interviewing' => 0, 'interviewed' => 0, 'offered' => 0, 'accepted' => 0],
+            $this->funnelGhostedCounts($metrics),
+        );
+    }
+
+    public function test_funnel_stage_where_every_application_is_ghosted(): void
+    {
+        foreach (['2001-03-01 09:00:00', '2001-03-02 09:00:00'] as $appliedAt) {
+            $application = Application::factory()->applied(Carbon::parse($appliedAt))->create();
+            $this->entry($application, ApplicationStatus::Ghosted, '2001-04-15 09:00:00');
+        }
+
+        $metrics = $this->year2001();
+
+        $this->assertSame(2, $this->funnelCounts($metrics)['applied']);
+        $this->assertSame(2, $this->funnelGhostedCounts($metrics)['applied']);
+    }
+
+    public function test_funnel_applied_ghosted_count_equals_the_ghosted_outcome(): void
+    {
+        $silent = Application::factory()->applied(Carbon::parse('2001-03-01 09:00:00'))->create();
+        $this->entry($silent, ApplicationStatus::Ghosted, '2001-03-31 09:00:00');
+
+        $silentAfterInterview = Application::factory()->applied(Carbon::parse('2001-03-02 09:00:00'))->create();
+        $this->entry($silentAfterInterview, ApplicationStatus::Interviewed, '2001-03-10 09:00:00');
+        $this->entry($silentAfterInterview, ApplicationStatus::Ghosted, '2001-04-09 09:00:00');
+
+        $rejected = Application::factory()->applied(Carbon::parse('2001-03-03 09:00:00'))->create();
+        $this->entry($rejected, ApplicationStatus::Ghosted, '2001-04-02 09:00:00');
+        $this->entry($rejected, ApplicationStatus::Rejected, '2001-04-10 09:00:00');
+
+        $metrics = $this->year2001();
+
+        $this->assertSame(2, $this->outcomeCounts($metrics)['ghosted']);
+        $this->assertSame(2, $this->funnelGhostedCounts($metrics)['applied']);
+
+        $baseline = $this->metrics->build();
+
+        $this->assertSame(
+            $this->outcomeCounts($baseline)['ghosted'] ?? 0,
+            $this->funnelGhostedCounts($baseline)['applied'],
+        );
+    }
+
+    public function test_funnel_shows_ghosted_for_a_period_too_recent_for_a_ghosted_rate(): void
+    {
+        $silent = Application::factory()->applied(Carbon::parse('2001-06-01 09:00:00'))->create();
+        $this->entry($silent, ApplicationStatus::Ghosted, '2001-07-01 09:00:00');
+
+        $metrics = $this->metrics->build(Carbon::parse('2001-06-01'), Carbon::parse('2001-07-01'));
+
+        $this->assertFalse($metrics['ghostRateApplicable']);
+        $this->assertSame(1, $this->funnelGhostedCounts($metrics)['applied']);
+    }
+
+    // ---------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------
+
     /**
      * @return array<string, mixed>
      */
@@ -706,6 +805,15 @@ class ApplicationMetricsTest extends TestCase
     private function funnelCounts(array $metrics): array
     {
         return array_column($metrics['funnel'], 'count', 'stage');
+    }
+
+    /**
+     * @param  array<string, mixed>  $metrics
+     * @return array<string, int>
+     */
+    private function funnelGhostedCounts(array $metrics): array
+    {
+        return array_column($metrics['funnel'], 'ghosted', 'stage');
     }
 
     /**

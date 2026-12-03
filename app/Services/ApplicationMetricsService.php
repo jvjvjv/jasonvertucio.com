@@ -39,7 +39,7 @@ class ApplicationMetricsService
      *     ghostedAfterDays: int,
      *     ghostRateApplicable: bool,
      *     kpis: array<string, mixed>,
-     *     funnel: array<int, array{stage: string, label: string, count: int}>,
+     *     funnel: array<int, array{stage: string, label: string, count: int, ghosted: int}>,
      *     outcomes: array<int, array{outcome: string, label: string, count: int}>,
      *     overTime: array<int, array{period: string, count: int}>,
      *     cycleTimes: array<string, float|null>,
@@ -217,8 +217,10 @@ class ApplicationMetricsService
     }
 
     /**
+     * `ghosted` is the part of `count` whose outcome is Ghosted.
+     *
      * @param  Collection<int, Application>  $applications
-     * @return array<int, array{stage: string, label: string, count: int}>
+     * @return array<int, array{stage: string, label: string, count: int, ghosted: int}>
      */
     private function funnel(Collection $applications): array
     {
@@ -230,13 +232,16 @@ class ApplicationMetricsService
             'accepted' => 'Accepted',
         ];
 
-        return collect($stages)->map(fn (string $label, string $stage) => [
-            'stage' => $stage,
-            'label' => $label,
-            'count' => $applications
-                ->filter(fn (Application $r) => $this->maxRank($r) >= self::STAGE_RANKS[$stage])
-                ->count(),
-        ])->values()->all();
+        return collect($stages)->map(function (string $label, string $stage) use ($applications): array {
+            $reached = $applications->filter(fn (Application $r) => $this->maxRank($r) >= self::STAGE_RANKS[$stage]);
+
+            return [
+                'stage' => $stage,
+                'label' => $label,
+                'count' => $reached->count(),
+                'ghosted' => $reached->filter(fn (Application $r) => $this->outcome($r) === 'ghosted')->count(),
+            ];
+        })->values()->all();
     }
 
     /**

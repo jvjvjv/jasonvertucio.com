@@ -24,7 +24,9 @@ Schedule::command('ai:sync-conversation-usage')
     ->withoutOverlapping();
 
 Schedule::job(new BackfillConversationUsageJob(false, 500))
-    ->dailyAt('02:30')
+    ->weekly()
+    ->sundays()
+    ->at('05:45')
     ->name('ai:daily-conversation-usage-backfill')
     ->withoutOverlapping();
 

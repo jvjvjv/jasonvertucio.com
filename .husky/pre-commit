@@ -1,3 +1,6 @@
+# php lint
+find . -path ./vendor -prune -o -type f -name '*.php' -print0 | xargs -0 -n1 -P4 php -l -n
+
 # npm test
 npx update-browserslist-db@latest
 npm run lint

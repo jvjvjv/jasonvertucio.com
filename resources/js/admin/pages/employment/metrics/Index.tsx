@@ -8,17 +8,23 @@ import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
 import { useTheme } from "@mui/material/styles";
 import Typography from "@mui/material/Typography";
+import { useState } from "react";
 import {
     Bar,
     BarChart,
+    BarStack,
+    DefaultTooltipContent,
     LabelList,
     Legend,
     Pie,
     PieChart,
+    Rectangle,
     ResponsiveContainer,
     Tooltip as RechartsTooltip,
     XAxis,
     YAxis,
+    type BarShapeProps,
+    type TooltipContentProps,
 } from "recharts";
 
 import MetricsFilterBar, { type MetricsFilter } from "./MetricsFilterBar";
@@ -32,6 +38,8 @@ interface FunnelRow {
     stage: string;
     label: string;
     count: number;
+    /** How many of `count` are ghosted now. */
+    ghosted: number;
 }
 
 interface OutcomeRow {
@@ -140,6 +148,32 @@ function ChartCard({
     );
 }
 
+/** Below this chart width the funnel's labels leave out the ghosted count. */
+const NARROW_FUNNEL_WIDTH = 400;
+
+/** The default tooltip, listing the stage's total instead of its two segments. */
+function FunnelTooltip(props: TooltipContentProps) {
+    const hovered = props.payload[0] as
+        TooltipContentProps["payload"][number] | undefined;
+    const row = hovered?.payload as (FunnelRow & { fill: string }) | undefined;
+    const payload =
+        hovered && row
+            ? [
+                  { ...hovered, name: "Total", value: row.count },
+                  { ...hovered, name: "Ghosted", value: row.ghosted },
+              ].map((item) => ({ ...item, color: row.fill }))
+            : [];
+
+    // Recharts sorts by name by default, which would put Ghosted first.
+    return (
+        <DefaultTooltipContent
+            {...props}
+            payload={payload}
+            itemSorter={undefined}
+        />
+    );
+}
+
 const percent = (value: number | null) => (value === null ? "—" : `${value}%`);
 
 const days = (value: number | null) =>
@@ -157,11 +191,34 @@ export default function Index({
     filter,
 }: MetricsProps) {
     const theme = useTheme();
+    const [narrowFunnel, setNarrowFunnel] = useState(false);
 
+    // `fill` colours the stage segment and both labels. The ghosted segment
+    // would inherit it too, so its `shape` paints over it.
     const funnelData = funnel.map((row) => ({
         ...row,
         fill: statusChartColor(theme, row.stage),
+        active: row.count - row.ghosted,
+        // Recharts labels no zero-width segment, so each label sits on
+        // whichever segment ends the bar.
+        totalLabel: row.ghosted === 0 && row.count > 0 ? row.count : undefined,
+        ghostedLabel:
+            row.ghosted === 0
+                ? undefined
+                : narrowFunnel
+                  ? String(row.count)
+                  : `${row.count} (${row.ghosted} ghosted)`,
     }));
+    const ghostedColor = statusChartColor(theme, "ghosted");
+    // Room for the longest ghosted label, at about 8px a character plus its
+    // offset. Recharts wraps a label that outgrows this when the bar fills
+    // the axis.
+    const funnelRightMargin = Math.max(
+        24,
+        ...funnelData.map((row) =>
+            row.ghostedLabel ? row.ghostedLabel.length * 8 + 12 : 0,
+        ),
+    );
     const outcomeData = outcomes.map((row) => ({
         ...row,
         fill: statusChartColor(theme, row.outcome),
@@ -207,20 +264,46 @@ export default function Index({
             {/* Funnel + Outcomes */}
             <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", mb: 3 }}>
                 <ChartCard title="Pipeline funnel">
-                    <ResponsiveContainer width="100%" height={280}>
+                    <ResponsiveContainer
+                        width="100%"
+                        height={280}
+                        onResize={(width) => {
+                            setNarrowFunnel(width < NARROW_FUNNEL_WIDTH);
+                        }}
+                    >
                         <BarChart
                             layout="vertical"
                             data={funnelData}
-                            margin={{ left: 24, right: 24 }}
+                            margin={{ left: 24, right: funnelRightMargin }}
                         >
                             <XAxis type="number" allowDecimals={false} />
                             <YAxis type="category" dataKey="label" width={90} />
                             <RechartsTooltip
                                 cursor={{ fill: theme.palette.action.hover }}
+                                content={FunnelTooltip}
                             />
-                            <Bar dataKey="count" radius={[0, 4, 4, 0]}>
-                                <LabelList dataKey="count" position="right" />
-                            </Bar>
+                            <BarStack radius={[0, 4, 4, 0]}>
+                                <Bar dataKey="active">
+                                    <LabelList
+                                        dataKey="totalLabel"
+                                        position="right"
+                                    />
+                                </Bar>
+                                <Bar
+                                    dataKey="ghosted"
+                                    shape={(props: BarShapeProps) => (
+                                        <Rectangle
+                                            {...props}
+                                            fill={ghostedColor}
+                                        />
+                                    )}
+                                >
+                                    <LabelList
+                                        dataKey="ghostedLabel"
+                                        position="right"
+                                    />
+                                </Bar>
+                            </BarStack>
                         </BarChart>
                     </ResponsiveContainer>
                 </ChartCard>

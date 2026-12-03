@@ -63,6 +63,12 @@ jobs:
             --delete-after \
             --chown="${SSH_USER}:${DEPLOY_GROUP}" \
             --filter="P /public/btoatob" \
+            --filter="P /public/storage" \
+            --filter="P /public/resumes" \
+            --filter="P /public/vendor/**" \
+            --filter="P /public/.well-known/**" \
+            --filter="P /storage/**" \
+            --filter="P /bootstrap/cache/**" \
             --exclude='node_modules' \
             --exclude='/vendor' \
             --exclude='.git' \
@@ -97,11 +103,14 @@ jobs:
             php artisan config:cache
             php artisan route:cache
             php artisan view:cache
+            php artisan storage:link
+            php artisan canvas:publish
 
             mkdir -p "${DEPLOY_DIR}/storage/app/resumes"
             mkdir -p "${DEPLOY_DIR}/storage/app/targeted-resumes"
             mkdir -p "${DEPLOY_DIR}/storage/app/cover-letters"
             mkdir -p "${DEPLOY_DIR}/storage/app/temp"
+            mkdir -p "${DEPLOY_DIR}/storage/app/public/canvas/images"
 
             chgrp -R "${DEPLOY_GROUP}" "${DEPLOY_DIR}/vendor" "${DEPLOY_DIR}/node_modules" "${DEPLOY_DIR}/bootstrap/cache" "${DEPLOY_DIR}/storage/app"
             chmod -R g+w "${DEPLOY_DIR}/resources/resume"
