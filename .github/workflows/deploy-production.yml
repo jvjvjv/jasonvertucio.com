@@ -50,7 +50,7 @@ jobs:
 
       - name: Enter maintenance mode
         run: |
-          ssh "${SSH_USER}@${SSH_HOST}" "cd '${DEPLOY_DIR}' && php artisan down"
+          ssh "${SSH_USER}@${SSH_HOST}" "cd '${DEPLOY_DIR}' && php artisan down --render='errors::503'"
 
       - name: Disable workers
         run: |
@@ -67,22 +67,14 @@ jobs:
             --filter="P /public/resumes" \
             --filter="P /public/vendor/**" \
             --filter="P /public/.well-known/**" \
-            --filter="P /storage/**" \
-            --filter="P /bootstrap/cache/**" \
+            --exclude='/storage/' \
+            --exclude='/bootstrap/cache/' \
             --exclude='node_modules' \
             --exclude='/vendor' \
             --exclude='.git' \
             --exclude='.github' \
             --exclude='.env*' \
             --exclude='/public/hot' \
-            --exclude='/storage/logs/*' \
-            --exclude='/storage/framework/cache/*' \
-            --exclude='/storage/framework/sessions/*' \
-            --exclude='/storage/framework/views/*' \
-            --exclude='/storage/app/resumes/*' \
-            --exclude='/storage/app/temp/*' \
-            --exclude='/storage/app/targeted-resumes/*' \
-            --exclude='/storage/app/cover-letters/*' \
             --exclude='.vscode' \
             --exclude='.idea' \
             --exclude='.cert' \
