@@ -80,6 +80,7 @@ class AiMemoryServiceTest extends TestCase
 
     public function test_apply_memory_operations_creates_new_entries(): void
     {
+        $user = User::factory()->create();
         $conversation = AiConversation::factory()->create();
 
         $service = app(AiMemoryService::class);
@@ -94,7 +95,7 @@ class AiMemoryServiceTest extends TestCase
             ],
             'update' => [],
             'remove' => [],
-        ], $conversation->id);
+        ], $conversation->id, $user->id);
 
         $this->assertDatabaseHas('ai_feature_memories', [
             'feature' => 'targeted-resume',
@@ -103,6 +104,8 @@ class AiMemoryServiceTest extends TestCase
             'content' => 'Prefers action verbs in bullet points',
             'confidence' => 80,
             'source_conversation_id' => $conversation->id,
+            'user_id' => $user->id,
+            'visitor_email' => null,
             'is_active' => true,
         ]);
     }
@@ -117,6 +120,7 @@ class AiMemoryServiceTest extends TestCase
             'content' => 'Old content',
             'confidence' => 50,
             'times_reinforced' => 2,
+            'visitor_email' => 'visitor@example.com',
         ]);
 
         $service = app(AiMemoryService::class);
@@ -131,7 +135,7 @@ class AiMemoryServiceTest extends TestCase
                 ],
             ],
             'remove' => [],
-        ], $conversation->id);
+        ], $conversation->id, visitorEmail: 'visitor@example.com');
 
         $memory->refresh();
 
@@ -144,12 +148,14 @@ class AiMemoryServiceTest extends TestCase
 
     public function test_apply_memory_operations_deactivates_removed_entries(): void
     {
+        $user = User::factory()->create();
         $conversation = AiConversation::factory()->create();
 
         $memory = AiFeatureMemory::factory()->create([
             'feature' => 'targeted-resume',
             'key' => 'to-remove',
             'is_active' => true,
+            'user_id' => $user->id,
         ]);
 
         $service = app(AiMemoryService::class);
@@ -159,7 +165,7 @@ class AiMemoryServiceTest extends TestCase
             'remove' => [
                 ['key' => 'to-remove', 'reason' => 'No longer relevant'],
             ],
-        ], $conversation->id);
+        ], $conversation->id, $user->id);
 
         $this->assertFalse($memory->fresh()->is_active);
     }
@@ -200,7 +206,7 @@ class AiMemoryServiceTest extends TestCase
         $this->app->instance(AgentFactory::class, $mockFactory);
 
         $service = app(AiMemoryService::class);
-        $operations = $service->analyzeConversation($conversation);
+        $operations = $service->analyzeConversation($conversation, visitorEmail: 'visitor@example.com');
 
         $this->assertCount(1, $operations['add']);
         $this->assertEquals('concise-bullets', $operations['add'][0]['key']);
