@@ -248,6 +248,85 @@ php artisan list
 | [Redis](https://redis.io)                           | 7.x     | Caching and queues                             |
 | [bspdx/keystone](https://github.com/bspdx/keystone) | 0.10.x  | Role-based access control                      |
 
+## Continuous Integration and Deployment
+
+### Checks
+
+`.github/workflows/ci.yml` runs on a push to any branch except `main`, on a pull request targeting `develop` or `main`, and by hand. A push to `main` is checked by the deployment instead. It reports three separate checks:
+
+| Check        | What it runs                                       |
+| ------------ | -------------------------------------------------- |
+| `PHP syntax` | `php -l` over every tracked PHP file, with PHP 8.4 |
+| `ESLint`     | `npm run lint`                                     |
+| `PHPUnit`    | `vendor/bin/phpunit` against a MySQL 8.0 database  |
+
+The checks use no secret.
+
+### The CI database
+
+The migrations cannot build the schema from an empty database, so `PHPUnit` starts from a committed baseline, `tests/Fixtures/schema/ci-baseline.sql`, and runs:
+
+```bash
+php artisan migrate --force --schema-path=tests/Fixtures/schema/ci-baseline.sql
+```
+
+That loads the baseline and then runs every migration its ledger does not list, so a new migration needs no change to the baseline. The baseline holds table definitions and migration names only. It contains `DROP TABLE` statements, so do not load it into a database you want to keep.
+
+To regenerate it from the local test database (`wink`):
+
+```bash
+DB_DATABASE=wink php artisan migrate:status --no-interaction     # nothing may be Pending
+DB_DATABASE=wink php artisan schema:dump --path=tests/Fixtures/schema/ci-baseline.sql --no-interaction
+```
+
+`bootstrap/cache/config.php` must not exist, or `DB_DATABASE` is ignored and the development database is dumped.
+
+Remove the leftover `canvas_v6_backup_*` tables, which CI does not need:
+
+```bash
+awk '/^DROP TABLE IF EXISTS `canvas_v6_backup_/{skip=1} !skip{print} /SET character_set_client = @saved_cs_client/{skip=0}' \
+  tests/Fixtures/schema/ci-baseline.sql > ci-baseline.tmp && mv ci-baseline.tmp tests/Fixtures/schema/ci-baseline.sql
+```
+
+Then delete these lines from the `INSERT INTO migrations` block, so CI runs the migrations and gets the rows they create, and read the file before committing it (the repository is public):
+
+- `2026_01_24_140731_add_resume_permissions`
+- `2026_03_11_223744_add_ai_tools_permission`
+- `2026_05_27_150002_seed_default_ai_system_prompts`
+- `2026_10_10_114029_add_manage_comments_permission`
+- `2026_10_24_115900_reserve_builtin_ai_system_prompt_ids`
+- `2026_10_24_115901_seed_company_intel_prompt`
+- `2026_10_24_120000_add_use_voice_permission`
+- `2026_11_17_201303_seed_application_follow_up_prompt`
+
+### Deployment
+
+`.github/workflows/deploy-production.yml` runs when a commit lands on `main`, or by hand on `main`. It runs the three checks on that commit first and contacts the server only if all pass. It then syncs the committed files and built assets over SSH, with the site in maintenance mode, and runs the release steps.
+
+The queue worker is stopped before the sync and started after the release steps, so it always runs the new code. The `schedule:run` cron entry is not managed by the deployment.
+
+### Server-owned paths
+
+The sync rules are in `.github/deploy.rsync-filter`. These server paths are never deleted:
+
+- `storage/` (also never written to)
+- `bootstrap/cache/`
+- `public/storage`, `public/resumes`, `public/vendor`, `public/.well-known`, `public/btoatob`
+- `.env*`
+
+### When the deletion guard stops a deployment
+
+Before changing anything, the deployment does a dry run. It stops if the sync would delete a file under `storage/`, `bootstrap/cache/`, `public/` (outside `public/build/`) or an `.env` file, and lists the paths. The server is untouched. For each listed path:
+
+- if the server owns it, add a `P` rule to `.github/deploy.rsync-filter`;
+- if it should go (for example, a file removed from the repository, including one the build copies from `resources/img`, `resources/wp-admin` or `resources/wp-includes`), start the deployment by hand with the guard in report-only mode:
+
+```bash
+gh workflow run deploy-production.yml --ref main -f guard_report_only=true
+```
+
+Protect rules still apply to that run.
+
 ## Development Notes
 
 ### Port Configuration

@@ -14,4 +14,15 @@ class StoreAiFeatureMemoryRequest extends FormRequest
     {
         return AiMemoryManager::createRules();
     }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'user_id.required_without' => 'Choose a user.',
+            'visitor_email.required_without' => 'Enter a visitor email address.',
+        ];
+    }
 }

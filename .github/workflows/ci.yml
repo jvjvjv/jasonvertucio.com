@@ -1,0 +1,132 @@
+name: CI
+
+# Pushes to main are not listed: deploy-production.yml calls this workflow
+# before it deploys that commit.
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+    branches: [develop, main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# When called from the deploy workflow, github.workflow is the caller's name, so
+# this group never collides with the caller's own "deploy-production" group.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  php-syntax:
+    name: PHP syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up PHP 8.4
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      # -n discards php.ini, which would turn short_open_tag on and make PHP read
+      # an XML declaration as code. The wrapper prints failures only and exits 1
+      # instead of 255, so xargs goes on to report every failing file.
+      - name: Check every tracked PHP file
+        run: |
+          git ls-files -z -- '*.php' \
+            | xargs -0 -n1 -P4 sh -c 'php -l -n -d short_open_tag=0 "$1" >/dev/null 2>&1 || { php -l -n -d short_open_tag=0 "$1"; exit 1; }' _
+
+  eslint:
+    name: ESLint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+  phpunit:
+    name: PHPUnit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          # Throwaway credentials for a database that exists only for this run.
+          MYSQL_ROOT_PASSWORD: ci-password
+          MYSQL_DATABASE: wink
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      # phpunit.xml forces this name.
+      DB_DATABASE: wink
+      DB_USERNAME: root
+      DB_PASSWORD: ci-password
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up PHP 8.4
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          extensions: bcmath, exif, gd, gmp, intl, mbstring, pdo_mysql, sodium, zip
+          coverage: none
+
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      # Feature tests that render pages need the Vite manifest.
+      - name: Build assets
+        run: npm run build
+
+      - name: Create the environment file
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      # Loads the baseline into the empty database, then runs every migration the
+      # baseline does not record (see "Continuous integration" in README.md).
+      - name: Build the database
+        run: php artisan migrate --force --schema-path=tests/Fixtures/schema/ci-baseline.sql
+
+      - name: Run the tests
+        run: vendor/bin/phpunit

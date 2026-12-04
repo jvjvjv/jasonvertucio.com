@@ -21,6 +21,12 @@ class ResumeUpdateEmailTest extends TestCase
     {
         parent::setUp();
 
+        // Notifications are only sent when mail is configured; don't depend on the local .env.
+        config([
+            'mail.host' => 'smtp.example.test',
+            'mail.username' => 'test-user',
+        ]);
+
         // Create admin user with unique email
         $this->admin = User::create([
             'name' => 'Admin User',

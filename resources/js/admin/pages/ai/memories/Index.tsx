@@ -154,9 +154,7 @@ export default function Index({ memories, features, filters }: IndexProps) {
                     sx={{ minWidth: 160 }}
                 >
                     <MenuItem value="">All Categories</MenuItem>
-                    <MenuItem value="user_preferences">
-                        User Preferences
-                    </MenuItem>
+                    <MenuItem value="preference">User Preferences</MenuItem>
                     <MenuItem value="domain_knowledge">
                         Domain Knowledge
                     </MenuItem>
