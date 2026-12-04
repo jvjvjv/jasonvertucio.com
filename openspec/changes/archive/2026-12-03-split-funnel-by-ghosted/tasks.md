@@ -18,5 +18,5 @@
 
 ## 4. Deploy (developer-owned, do not run)
 
-- [ ] 4.1 Developer: confirm production has the ghosting release, then run `php artisan applications:mark-ghosted --dry-run`, review the list and run it without `--dry-run`. Verify the Outcomes chart shows a Ghosted slice and the funnel shows grey segments
-- [ ] 4.2 Developer: confirm the `schedule:run` cron entry exists in production, so later applications are marked daily. Verify with `crontab -l` for the user that runs the scheduler
+- [x] 4.1 Developer: confirm production has the ghosting release, then run `php artisan applications:mark-ghosted --dry-run`, review the list and run it without `--dry-run`. Verify the Outcomes chart shows a Ghosted slice and the funnel shows grey segments
+- [x] 4.2 Developer: confirm the `schedule:run` cron entry exists in production, so later applications are marked daily. Verify with `crontab -l` for the user that runs the scheduler

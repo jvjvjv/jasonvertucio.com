@@ -3,33 +3,50 @@ name: Deploy to Production
 on:
   push:
     branches: [main]
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      guard_report_only:
+        description: Deploy even though the sync deletes protected-area files (read the list from the stopped run first)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 concurrency:
   group: deploy-production
   cancel-in-progress: false
 
 jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: checks
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: production
     env:
       SSH_USER: ${{ vars.DEPLOY_SSH_USER || 'jason' }}
-      SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
       DEPLOY_DIR: ${{ vars.DEPLOY_DIRECTORY || '/var/www/jasonvertucio.com' }}
       DEPLOY_GROUP: ${{ vars.DEPLOY_GROUP || 'apache' }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
 
+      # HUSKY=0 keeps the hook shim out of the tree that gets synced.
       - name: Install dependencies
-        run: npm install
+        env:
+          HUSKY: '0'
+        run: npm ci
 
       - name: Build production assets
         run: npm run prod
@@ -38,51 +55,80 @@ jobs:
         run: rm -f public/hot
 
       - name: Set up SSH agent
-        uses: webfactory/ssh-agent@v0.9.0
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # v0.10.0
         with:
           ssh-private-key: ${{ secrets.DEPLOY_SSH_PRIVATE_KEY }}
 
       - name: Add server to known_hosts
+        env:
+          SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh
-          echo "${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}" >> ~/.ssh/known_hosts
+          printf '%s\n' "$SSH_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
+      # Runs before anything on the server changes.
+      - name: Guard against deleting server files
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          REPORT_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.guard_report_only }}
+        run: |
+          set -euo pipefail
+
+          changes=$(rsync -a \
+            --dry-run \
+            --itemize-changes \
+            --delete-after \
+            --filter='merge .github/deploy.rsync-filter' \
+            ./ "${SSH_USER}@${SSH_HOST}:${DEPLOY_DIR}")
+
+          forbidden=$(printf '%s\n' "$changes" \
+            | sed -n 's/^\*deleting  *//p' \
+            | grep -E '^(storage/|bootstrap/cache/|\.env|public/)' \
+            | grep -vE '^public/build/' || true)
+
+          if [ -z "$forbidden" ]; then
+            exit 0
+          fi
+
+          echo "The sync would delete these server files:"
+          printf '%s\n' "$forbidden"
+
+          if [ "$REPORT_ONLY" = "true" ]; then
+            echo "::warning::Deletion guard is in report-only mode. Continuing."
+            exit 0
+          fi
+
+          echo "::error::Deployment stopped. Nothing on the server was changed. See README.md."
+          exit 1
+
       - name: Enter maintenance mode
+        id: maintenance
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
         run: |
           ssh "${SSH_USER}@${SSH_HOST}" "cd '${DEPLOY_DIR}' && php artisan down --render='errors::503'"
 
-      - name: Disable workers
+      - name: Stop worker
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
         run: |
           ssh "${SSH_USER}@${SSH_HOST}" "supervisorctl stop jv-resume-worker:*"
 
       - name: Sync files
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
         run: |
           rsync -avr \
             --progress \
             --delete-after \
             --chown="${SSH_USER}:${DEPLOY_GROUP}" \
-            --filter="P /public/btoatob" \
-            --filter="P /public/storage" \
-            --filter="P /public/resumes" \
-            --filter="P /public/vendor/**" \
-            --filter="P /public/.well-known/**" \
-            --exclude='/storage/' \
-            --exclude='/bootstrap/cache/' \
-            --exclude='node_modules' \
-            --exclude='/vendor' \
-            --exclude='.git' \
-            --exclude='.github' \
-            --exclude='.env*' \
-            --exclude='/public/hot' \
-            --exclude='.vscode' \
-            --exclude='.idea' \
-            --exclude='.cert' \
-            --exclude='*.sh' \
-            --exclude='.gitignore' \
+            --filter='merge .github/deploy.rsync-filter' \
             ./ "${SSH_USER}@${SSH_HOST}:${DEPLOY_DIR}"
 
       - name: Run remote deployment steps
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
         run: |
           ssh "${SSH_USER}@${SSH_HOST}" "DEPLOY_DIR='${DEPLOY_DIR}' DEPLOY_GROUP='${DEPLOY_GROUP}' bash -s" <<'ENDSSH'
             set -euo pipefail
@@ -110,15 +156,21 @@ jobs:
             chmod -R g+w "${DEPLOY_DIR}/bootstrap/cache"
           ENDSSH
 
+      # The last two steps also run after a failure, but only once the site has
+      # actually been put into maintenance mode.
       - name: Exit maintenance mode
-        if: always()
+        if: always() && steps.maintenance.outcome == 'success'
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
         run: |
           ssh "${SSH_USER}@${SSH_HOST}" "cd '${DEPLOY_DIR}' && php artisan up"
 
-      - name: Re-enable workers
-        if: always()
+      - name: Start worker
+        if: always() && steps.maintenance.outcome == 'success'
+        env:
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
         run: |
           ssh "${SSH_USER}@${SSH_HOST}" "supervisorctl start jv-resume-worker:*"
 
       - name: Deployment complete
-        run: echo "Deployed $(date +'%Y-%m-%d %H:%M:%S')"
+        run: echo "Deployed ${GITHUB_SHA} at $(date +'%Y-%m-%d %H:%M:%S')"

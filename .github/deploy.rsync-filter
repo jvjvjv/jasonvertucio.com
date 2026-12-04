@@ -1,0 +1,31 @@
+# rsync filter rules for deploy-production.yml, read by both the dry run and the
+# real sync. First match wins. "P" protects a server path from deletion; "-"
+# neither sends the path nor deletes it on the server.
+#
+# A "dir/**" rule covers only what is inside, so a path that could itself be a
+# link or an empty directory has a bare rule too.
+
+# Uploads, generated documents, logs, sessions, caches, compiled views and the
+# maintenance-mode files. The tree is also left out of the sync altogether (below):
+# sending even its placeholder files would copy the runner's directory modes onto
+# the server and take away the web server's write access.
+P /storage/**
+P /bootstrap/cache/**
+
+P /public/storage
+P /public/resumes
+P /public/vendor
+P /public/vendor/**
+P /public/.well-known
+P /public/.well-known/**
+P /public/btoatob
+P /public/btoatob/**
+P /.env*
+
+- /.env*
+- /storage
+- /public/hot
+- /node_modules
+- /vendor
+- /.git
+- /.github

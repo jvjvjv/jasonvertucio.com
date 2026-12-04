@@ -110,12 +110,15 @@ class AiMemoryControllerTest extends TestCase
             'content' => 'Test memory content',
             'confidence' => 75,
             'is_active' => true,
+            'visitor_email' => 'visitor@example.com',
         ]);
 
         $response->assertRedirect(route('admin.ai.memories.index'));
         $this->assertDatabaseHas('ai_feature_memories', [
             'key' => 'new-test-memory',
             'content' => 'Test memory content',
+            'user_id' => null,
+            'visitor_email' => 'visitor@example.com',
         ]);
     }
 

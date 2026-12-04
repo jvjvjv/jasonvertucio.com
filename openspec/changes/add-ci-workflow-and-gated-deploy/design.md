@@ -163,6 +163,13 @@ DB_DATABASE=wink php artisan schema:dump --path=tests/Fixtures/schema/ci-baselin
 
 `wink` is the source because it is the schema the suite runs against today. It may differ from production in ways nobody has recorded; CI then has the same fidelity local runs have, no less.
 
+**Backup tables.** The eight `canvas_v6_backup_*` tables are removed from the dump. They are leftovers of the Canvas v6 move, only migrations the baseline records as run read them, and no other table references them. A later migration that drops one must use `dropIfExists`.
+
+```bash
+awk '/^DROP TABLE IF EXISTS `canvas_v6_backup_/{skip=1} !skip{print} /SET character_set_client = @saved_cs_client/{skip=0}' \
+  tests/Fixtures/schema/ci-baseline.sql > ci-baseline.tmp && mv ci-baseline.tmp tests/Fixtures/schema/ci-baseline.sql
+```
+
 **Replay list.** These eight migrations only create reference rows. Their lines are removed from the baseline's `INSERT INTO migrations` block (one line each), so CI runs them on top of the loaded structure:
 
 - `2026_01_24_140731_add_resume_permissions`
@@ -219,12 +226,20 @@ The sync keeps `--delete-after` so stale code and old built assets go away, and 
 --filter='P /public/vendor/**'
 --filter='P /public/.well-known/**'
 --filter='P /public/btoatob/**'
+--filter='P /public/btoatob'      --filter='P /public/vendor'
+--filter='P /public/.well-known'
 --filter='P /.env*'
+--exclude='/storage'
 --exclude='/.env*'  --exclude='/public/hot'
 --exclude='/node_modules'  --exclude='/vendor'  --exclude='/.git'  --exclude='/.github'
 ```
 
-`P /storage/**` covers the maintenance-mode files, uploads, generated documents, logs, sessions, caches and compiled views in one rule, instead of the growing list of per-directory excludes that drifted between the two deploy paths. Tracked placeholder files under `storage/` are still sent.
+`P /storage/**` covers the maintenance-mode files, uploads, generated documents, logs, sessions, caches and compiled views in one rule, instead of the growing list of per-directory excludes that drifted between the two deploy paths. The rules live in `.github/deploy.rsync-filter`, read by both the dry run and the real sync.
+
+Two points were found while implementing, by running the rules between scratch directories:
+
+- `/storage` is also excluded from the sync. Sending the tracked placeholder files would make `rsync -a` copy the runner's directory modes (755) onto `storage/`, `storage/logs` and `storage/framework/*`. The release steps only restore group write under `storage/app`, so the web server could no longer write logs, sessions or compiled views. The current workflow excludes `/storage/` for the same effect.
+- A `dir/**` rule does not protect `dir` itself, so `btoatob`, `public/vendor` and `.well-known` also have bare rules. Without them a `btoatob` link or an empty directory is deleted.
 
 **Guard.** Before `artisan down`, the same rsync command runs with `--dry-run --itemize-changes`. Its `*deleting` lines are filtered for paths starting with `storage/`, `bootstrap/cache/`, `.env`, or `public/` other than `public/build/`. If any remain, the job prints them and fails. With the protect rules in place the list is normally empty; the guard exists so that a later edit to the rules, or a new server-only file nobody has protected, stops the deployment instead of deleting data.
 

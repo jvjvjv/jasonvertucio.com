@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreAiFeatureMemoryRequest;
 use App\Http\Requests\Admin\UpdateAiFeatureMemoryRequest;
+use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -42,7 +43,9 @@ class AiMemoryController extends Controller
      */
     public function create(): InertiaResponse
     {
-        return Inertia::render('ai/memories/Create');
+        return Inertia::render('ai/memories/Create', [
+            'users' => User::query()->orderBy('name')->get(['id', 'name', 'email']),
+        ]);
     }
 
     /**
