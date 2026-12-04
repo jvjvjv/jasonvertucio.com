@@ -23,8 +23,8 @@ Groups 1 to 7 are for the implementer and consist of local file edits and read-o
 
 ## 4. First green run on GitHub
 
-- [ ] 4.1 With the developer's go-ahead, push the feature branch (or ask the developer to push it). Verify: one run of the CI workflow appears for the push and shows the three checks by name. Confirm that no "Deploy to Production" run was started.
-- [ ] 4.2 Read the migrate step's log. Verify: it shows the baseline being loaded, then the eight replay migrations and every migration newer than the baseline finishing as DONE. If a replay migration fails, apply the fallback in design D6 (restore its ledger line and let the tests that need its rows create them) and re-check.
+- [x] 4.1 With the developer's go-ahead, push the feature branch (or ask the developer to push it). Verify: one run of the CI workflow appears for the push and shows the three checks by name. Confirm that no "Deploy to Production" run was started.
+- [x] 4.2 Read the migrate step's log. Verify: it shows the baseline being loaded, then the eight replay migrations and every migration newer than the baseline finishing as DONE. If a replay migration fails, apply the fallback in design D6 (restore its ledger line and let the tests that need its rows create them) and re-check.
 - [ ] 4.3 Triage every failing test: an environment gap (missing extension, missing `mysql` client, missing build output) is fixed in the workflow; a test that relied on rows left in the local database is changed to create what it needs; a test that needs an absent binary must skip, as the WeasyPrint tests already do. Do not delete or weaken a test. A failure that also appears in the 1.2 list is reported to the developer, not hidden. After two unsuccessful attempts at the same failure, stop and hand it to the developer. Verify: the three checks are green on the branch head, and the hand-over notes list every test that was changed and why.
 - [ ] 4.4 With the developer's go-ahead, open a draft pull request from the branch to `develop`. Verify: the three checks appear on the pull request as well as on the branch commit.
 
