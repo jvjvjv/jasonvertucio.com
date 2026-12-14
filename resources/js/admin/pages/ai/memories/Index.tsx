@@ -12,18 +12,23 @@ import IconButton from "@mui/material/IconButton";
 import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { ColumnDef } from "@/admin/components/DataTable";
+import type { DebouncedSearchFieldHandle } from "@/admin/components/DebouncedSearchField";
 import type { Memory, PaginatedResponse } from "@/types";
 
 import ConfirmDialog from "@/admin/components/ConfirmDialog";
 import DataTable from "@/admin/components/DataTable";
+import DebouncedSearchField from "@/admin/components/DebouncedSearchField";
 import PageHeader from "@/admin/components/PageHeader";
 import AdminLayout from "@/admin/layouts/AdminLayout";
 import useConfirmDialog from "@/hooks/useConfirmDialog";
 
+const LIST_URL = "/admin/ai/memories";
+
 interface Filters {
+    search?: string;
     feature?: string;
     category?: string;
     status?: string;
@@ -62,22 +67,45 @@ const columns: ColumnDef<Memory>[] = [
     },
 ];
 
+/** The query string for a set of filters, without the blank ones. */
+function filterParams(filters: Filters): { [key: string]: string } {
+    return Object.fromEntries(
+        Object.entries(filters).filter(([, value]) => Boolean(value)),
+    );
+}
+
 export default function Index({ memories, features, filters }: IndexProps) {
     const { dialogProps, confirm } = useConfirmDialog();
     const [rebuildDialogOpen, setRebuildDialogOpen] = useState(false);
     const [selectedFeature, setSelectedFeature] = useState<string>("");
 
+    const searchFieldRef = useRef<DebouncedSearchFieldHandle>(null);
+
+    const handleSearch = (search: string) => {
+        router.get(LIST_URL, filterParams({ ...filters, search }), {
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+            only: ["memories", "filters"],
+        });
+    };
+
     const handleFilter = (key: string, value: string) => {
-        const merged: { [key: string]: string } = { ...filters, [key]: value };
-        const params = Object.fromEntries(
-            Object.entries(merged).filter(([, v]) => Boolean(v)),
+        // Take over any search still waiting out its pause: the text typed is
+        // sent with this filter, and the pending search cannot undo it.
+        const search = searchFieldRef.current?.takeText() ?? filters.search;
+        router.get(
+            LIST_URL,
+            filterParams({ ...filters, search, [key]: value }),
+            { preserveState: true },
         );
-        router.get("/admin/ai/memories", params, { preserveState: true });
     };
 
     const handleDelete = (id: number) => {
         confirm("Delete this memory entry?", () => {
-            router.delete(`/admin/ai/memories/${id}`);
+            router.delete(`${LIST_URL}/${id}`, {
+                data: filterParams(filters),
+            });
         });
     };
 
@@ -97,8 +125,12 @@ export default function Index({ memories, features, filters }: IndexProps) {
             confirm(
                 `Rebuild all memories for "${selectedFeature}"? Existing memories will be deactivated and regenerated.`,
                 () => {
+                    // The rebuilt list drops the search, so the page is
+                    // remounted to empty the search field with it.
                     router.post(
-                        `/admin/ai/memories/rebuild/${selectedFeature}`,
+                        `${LIST_URL}/rebuild/${selectedFeature}`,
+                        {},
+                        { preserveState: false },
                     );
                 },
                 { confirmLabel: "Rebuild", confirmColor: "warning" },
@@ -125,6 +157,14 @@ export default function Index({ memories, features, filters }: IndexProps) {
                     alignItems: "center",
                 }}
             >
+                <DebouncedSearchField
+                    ref={searchFieldRef}
+                    initialValue={filters.search ?? ""}
+                    onSearch={handleSearch}
+                    placeholder="Key or content..."
+                    sx={{ minWidth: 220 }}
+                />
+
                 <TextField
                     label="Feature"
                     select
@@ -176,23 +216,31 @@ export default function Index({ memories, features, filters }: IndexProps) {
                     <MenuItem value="inactive">Inactive</MenuItem>
                 </TextField>
 
-                <Box sx={{ flexGrow: 1 }} />
-
-                <Button
-                    size="small"
-                    variant="outlined"
-                    onClick={openRebuildDialog}
+                {/* Grouped so the actions wrap together, never one alone. */}
+                <Box
+                    sx={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 2,
+                        ml: { md: "auto" },
+                    }}
                 >
-                    Rebuild
-                </Button>
+                    <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={openRebuildDialog}
+                    >
+                        Rebuild
+                    </Button>
 
-                <Button
-                    component={InertiaLink}
-                    href="/admin/ai/memories/new"
-                    variant="contained"
-                >
-                    Add Memory
-                </Button>
+                    <Button
+                        component={InertiaLink}
+                        href="/admin/ai/memories/new"
+                        variant="contained"
+                    >
+                        Add Memory
+                    </Button>
+                </Box>
             </Box>
 
             <DataTable

@@ -7,12 +7,12 @@ import TableContainer from "@mui/material/TableContainer";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import TableSortLabel from "@mui/material/TableSortLabel";
+import Typography from "@mui/material/Typography";
 
 import type { PaginationLink } from "@/types";
 import type { SxProps, Theme } from "@mui/material/styles";
 import type { ReactNode } from "react";
 
-import EmptyTableRow from "@/admin/components/EmptyTableRow";
 import Pagination from "@/admin/components/Pagination";
 
 export interface ColumnDef<T> {
@@ -75,6 +75,29 @@ export default function DataTable<T extends { id: number | string }>({
         sorting.onChange(key, direction);
     };
 
+    const paginationNav = pagination && (
+        <Pagination links={pagination.links} lastPage={pagination.last_page} />
+    );
+
+    // No table without rows: it can be wider than the screen, which would push
+    // the centred message out of view.
+    if (!loading && data.length === 0) {
+        return (
+            <Card>
+                {emptyState ?? (
+                    <Typography
+                        color="text.secondary"
+                        align="center"
+                        sx={{ py: 4, px: 2 }}
+                    >
+                        {emptyMessage ?? "No results found."}
+                    </Typography>
+                )}
+                {paginationNav}
+            </Card>
+        );
+    }
+
     return (
         <Card>
             <TableContainer
@@ -121,92 +144,67 @@ export default function DataTable<T extends { id: number | string }>({
                         </TableRow>
                     </TableHead>
                     <TableBody>
-                        {loading ? (
-                            Array.from({ length: SKELETON_ROWS }).map(
-                                (_, i) => (
-                                    <TableRow key={i}>
-                                        {Array.from({
-                                            length: totalCols,
-                                        }).map((__, j) => (
-                                            <TableCell key={j}>
-                                                <Skeleton variant="text" />
-                                            </TableCell>
-                                        ))}
-                                    </TableRow>
-                                ),
-                            )
-                        ) : data.length === 0 ? (
-                            emptyState ? (
-                                <TableRow>
-                                    <TableCell
-                                        colSpan={totalCols}
-                                        sx={{ p: 0, border: 0 }}
-                                    >
-                                        {emptyState}
-                                    </TableCell>
-                                </TableRow>
-                            ) : (
-                                <EmptyTableRow
-                                    colSpan={totalCols}
-                                    message={
-                                        emptyMessage ?? "No results found."
-                                    }
-                                />
-                            )
-                        ) : (
-                            data.map((row) => (
-                                <TableRow
-                                    key={row.id}
-                                    hover
-                                    onClick={
-                                        onRowClick
-                                            ? () => {
-                                                  onRowClick(row);
-                                              }
-                                            : undefined
-                                    }
-                                    sx={{
-                                        ...(onRowClick
-                                            ? { cursor: "pointer" }
-                                            : {}),
-                                        ...(rowSx
-                                            ? (rowSx(row) as object)
-                                            : {}),
-                                    }}
-                                >
-                                    {columns.map((col) => (
-                                        <TableCell
-                                            key={col.key}
-                                            align={col.align ?? "left"}
-                                        >
-                                            {col.render
-                                                ? col.render(row)
-                                                : ((
-                                                      row as {
-                                                          [
-                                                              key: string
-                                                          ]: unknown;
-                                                      }
-                                                  )[col.key] as ReactNode)}
-                                        </TableCell>
-                                    ))}
-                                    {rowActions && (
-                                        <TableCell align="right">
-                                            {rowActions(row)}
-                                        </TableCell>
-                                    )}
-                                </TableRow>
-                            ))
-                        )}
+                        {loading
+                            ? Array.from({ length: SKELETON_ROWS }).map(
+                                  (_, i) => (
+                                      <TableRow key={i}>
+                                          {Array.from({
+                                              length: totalCols,
+                                          }).map((__, j) => (
+                                              <TableCell key={j}>
+                                                  <Skeleton variant="text" />
+                                              </TableCell>
+                                          ))}
+                                      </TableRow>
+                                  ),
+                              )
+                            : data.map((row) => (
+                                  <TableRow
+                                      key={row.id}
+                                      hover
+                                      onClick={
+                                          onRowClick
+                                              ? () => {
+                                                    onRowClick(row);
+                                                }
+                                              : undefined
+                                      }
+                                      sx={{
+                                          ...(onRowClick
+                                              ? { cursor: "pointer" }
+                                              : {}),
+                                          ...(rowSx
+                                              ? (rowSx(row) as object)
+                                              : {}),
+                                      }}
+                                  >
+                                      {columns.map((col) => (
+                                          <TableCell
+                                              key={col.key}
+                                              align={col.align ?? "left"}
+                                          >
+                                              {col.render
+                                                  ? col.render(row)
+                                                  : ((
+                                                        row as {
+                                                            [
+                                                                key: string
+                                                            ]: unknown;
+                                                        }
+                                                    )[col.key] as ReactNode)}
+                                          </TableCell>
+                                      ))}
+                                      {rowActions && (
+                                          <TableCell align="right">
+                                              {rowActions(row)}
+                                          </TableCell>
+                                      )}
+                                  </TableRow>
+                              ))}
                     </TableBody>
                 </Table>
             </TableContainer>
-            {pagination && (
-                <Pagination
-                    links={pagination.links}
-                    lastPage={pagination.last_page}
-                />
-            )}
+            {paginationNav}
         </Card>
     );
 }
