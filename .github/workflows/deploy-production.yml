@@ -150,10 +150,18 @@ jobs:
             mkdir -p "${DEPLOY_DIR}/storage/app/temp"
             mkdir -p "${DEPLOY_DIR}/storage/app/public/canvas/images"
 
-            chgrp -R "${DEPLOY_GROUP}" "${DEPLOY_DIR}/vendor" "${DEPLOY_DIR}/node_modules" "${DEPLOY_DIR}/bootstrap/cache" "${DEPLOY_DIR}/storage/app"
+            chgrp -R "${DEPLOY_GROUP}" "${DEPLOY_DIR}/vendor" "${DEPLOY_DIR}/node_modules" "${DEPLOY_DIR}/bootstrap/cache"
             chmod -R g+w "${DEPLOY_DIR}/resources/resume"
-            chmod -R g+w "${DEPLOY_DIR}/storage/app"
             chmod -R g+w "${DEPLOY_DIR}/bootstrap/cache"
+
+            # The web server owns the documents and caches it generates here, and
+            # only an owner may change a file's group or mode. Leave those alone,
+            # and skip its private directories, which this user cannot read.
+            find "${DEPLOY_DIR}/storage/app" \
+              -type d ! \( -readable -executable \) -prune -o \
+              ! -type l -user "$(id -un)" \
+              -exec chgrp "${DEPLOY_GROUP}" {} + \
+              -exec chmod g+w {} +
           ENDSSH
 
       # The last two steps also run after a failure, but only once the site has
