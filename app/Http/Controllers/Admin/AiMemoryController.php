@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\StoreAiFeatureMemoryRequest;
 use App\Http\Requests\Admin\UpdateAiFeatureMemoryRequest;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 use Jvjvjv\CodeTalker\Models\AiFeatureMemory;
@@ -29,10 +31,10 @@ class AiMemoryController extends Controller
      */
     public function index(Request $request): InertiaResponse
     {
-        $filters = $request->only(['feature', 'category', 'status']);
+        $filters = $this->activeFilters($request);
 
         return Inertia::render('ai/memories/Index', [
-            'memories' => $this->memories->paginate($filters),
+            'memories' => $this->filteredMemories($filters)->paginate(50)->withQueryString(),
             'features' => $this->memories->features(),
             'filters' => $filters,
         ]);
@@ -81,13 +83,14 @@ class AiMemoryController extends Controller
     }
 
     /**
-     * Delete the specified memory entry.
+     * Delete the specified memory entry, returning to the list as it was
+     * searched and filtered. The page is dropped: it may no longer exist.
      */
-    public function destroy(AiFeatureMemory $memory): RedirectResponse
+    public function destroy(Request $request, AiFeatureMemory $memory): RedirectResponse
     {
         $this->memories->delete($memory);
 
-        return redirect()->route('admin.ai.memories.index')
+        return redirect()->route('admin.ai.memories.index', $this->activeFilters($request))
             ->with('success', 'Memory entry deleted.');
     }
 
@@ -100,5 +103,46 @@ class AiMemoryController extends Controller
 
         return redirect()->route('admin.ai.memories.index', ['feature' => $feature])
             ->with('success', "Memories for \"{$feature}\" have been rebuilt.");
+    }
+
+    /**
+     * The search and filters sent with the request, without the blank ones.
+     *
+     * @return array{search?: string, feature?: string, category?: string, status?: string}
+     */
+    private function activeFilters(Request $request): array
+    {
+        return array_filter($request->only(['search', 'feature', 'category', 'status']), filled(...));
+    }
+
+    /**
+     * Memories in triage order: active first, then most confident, then most
+     * reinforced. Queried here because `AiMemoryManager::paginate()` has no
+     * search and returns a finished page.
+     *
+     * @param  array{search?: string, feature?: string, category?: string, status?: string}  $filters
+     * @return Builder<AiFeatureMemory>
+     */
+    private function filteredMemories(array $filters): Builder
+    {
+        $query = AiFeatureMemory::query()
+            ->with('sourceConversation')
+            ->when($filters['feature'] ?? null, fn (Builder $query, string $feature) => $query->forFeature($feature))
+            ->when($filters['category'] ?? null, fn (Builder $query, string $category) => $query->byCategory($category))
+            ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('is_active', $status === 'active'))
+            ->orderByDesc('is_active')
+            ->orderByDesc('confidence')
+            ->orderByDesc('times_reinforced')
+            ->orderByDesc('id');
+
+        foreach (Str::of($filters['search'] ?? '')->split('/\s+/', flags: PREG_SPLIT_NO_EMPTY) as $word) {
+            $pattern = '%'.addcslashes($word, '\\%_').'%';
+
+            $query->where(fn (Builder $matching) => $matching
+                ->where('key', 'like', $pattern)
+                ->orWhere('content', 'like', $pattern));
+        }
+
+        return $query;
     }
 }
