@@ -14,9 +14,14 @@ use Laravel\Mcp\Server\Tool;
  * This is the second of two independent gates: which tools an AiSystem is
  * allowed to use at all (`AiSystem::allowed_tools`) is enforced upstream by
  * `Jvjvjv\CodeTalker\Services\Mcp\ChatBotToolRegistry` filtering discovered
- * tools by name before this class is ever invoked. This class enforces the
- * second gate — the authenticated user's permission — at call time via
- * {@see guard()}, mirroring `App\Services\Mcp\Tools\TargetedResume\AuthorizedResumeTool`.
+ * tools by name. The registry also consults {@see shouldRegister()}, which
+ * withholds the tool from a conversation whose user lacks the permission, and
+ * {@see guard()} refuses a call made by name anyway, mirroring
+ * `App\Services\Mcp\Tools\TargetedResume\AuthorizedResumeTool`.
+ *
+ * The permission is checked with hasPermissionTo() rather than can(): turns run
+ * in the queue worker, where Keystone registers no gates, so can() would hide
+ * the tool from everyone there.
  */
 abstract class AuthorizedResumeEditTool extends Tool
 {
@@ -46,6 +51,6 @@ abstract class AuthorizedResumeEditTool extends Tool
 
         $user = User::find($this->context->userId);
 
-        return $user !== null && $user->can('edit-resume') ? $user : null;
+        return $user !== null && $user->hasPermissionTo('edit-resume') ? $user : null;
     }
 }

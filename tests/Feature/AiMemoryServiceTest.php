@@ -11,7 +11,7 @@ use Jvjvjv\CodeTalker\Services\LaravelAi\AgentFactory;
 use Jvjvjv\CodeTalker\Services\LaravelAi\CodeTalkerAgent;
 use Laravel\Ai\Responses\AgentResponse;
 use Laravel\Ai\Responses\Data\Meta;
-use Laravel\Ai\Responses\Data\Usage;
+use Laravel\Ai\Responses\Data\TextUsage;
 use Jvjvjv\CodeTalker\Services\AiMemoryService;
 use Tests\TestCase;
 
@@ -241,7 +241,7 @@ class AiMemoryServiceTest extends TestCase
         return new AgentResponse(
             'id-1',
             $text,
-            new Usage(promptTokens: 10, completionTokens: 10),
+            new TextUsage(inputTokens: 10, outputTokens: 10),
             new Meta(provider: 'anthropic', model: 'claude-sonnet-4-6'),
         );
     }

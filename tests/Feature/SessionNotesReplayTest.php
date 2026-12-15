@@ -19,7 +19,7 @@ use Jvjvjv\CodeTalker\Services\LaravelAi\AgentFactory;
 use Jvjvjv\CodeTalker\Services\LaravelAi\CodeTalkerAgent;
 use Laravel\Ai\Messages\Message;
 use Laravel\Ai\Responses\Data\Meta;
-use Laravel\Ai\Responses\Data\Usage;
+use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\StreamableAgentResponse;
 use Laravel\Ai\Streaming\Events\StreamEnd;
 use Laravel\Ai\Streaming\Events\StreamStart;
@@ -69,7 +69,7 @@ class SessionNotesReplayTest extends TestCase
                 static function (): Generator {
                     yield new StreamStart('id-1', 'anthropic', 'claude-sonnet-4-6', time());
                     yield new TextDelta('e1', 'm1', 'Understood.', time());
-                    yield new StreamEnd('id-1', 'stop', new Usage(promptTokens: 10, completionTokens: 5), time());
+                    yield new StreamEnd('id-1', 'stop', new TextUsage(inputTokens: 10, outputTokens: 5), time());
                 },
                 new Meta(provider: 'anthropic', model: 'claude-sonnet-4-6'),
             );

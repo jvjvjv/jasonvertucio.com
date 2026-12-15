@@ -38,7 +38,7 @@ class ChatBotToolRegistryTest extends TestCase
 
     public function test_registry_filters_to_allowed_tools_only(): void
     {
-        $conversation = new AiConversation(['user_id' => null, 'context' => []]);
+        $conversation = new AiConversation(['user_id' => 123, 'context' => []]);
 
         $registry = new ChatBotToolRegistry($conversation, ['scan-memories']);
 

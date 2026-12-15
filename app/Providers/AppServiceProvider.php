@@ -8,7 +8,6 @@ use App\Listeners\FlushBlogFeedCache;
 use App\Listeners\FlushPublicMcpBlogCache;
 use App\Listeners\InvalidateCurrentlyWatchingCache;
 use App\Listeners\LogSocialPostStub;
-use App\Listeners\RecordMcpClientIdentity;
 use App\Listeners\RecordRecentlyFinishedMedia;
 use App\Mcp\Tools\SaveBlogPostTool;
 use App\Models\AiChatBot;
@@ -37,7 +36,6 @@ use Illuminate\Support\ServiceProvider;
 use Jvjvjv\CodeTalker\CodeTalkerServiceProvider;
 use Jvjvjv\CodeTalker\Services\Conversation\CodeTalkerConversationStore;
 use Laravel\Ai\Contracts\ConversationStore;
-use Laravel\Mcp\Events\SessionInitialized;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -156,8 +154,6 @@ class AppServiceProvider extends ServiceProvider
 
         ResumeVersion::saved($flushResumeCache);
         ResumeVersion::deleted($flushResumeCache);
-
-        Event::listen(SessionInitialized::class, RecordMcpClientIdentity::class);
 
         Event::listen(MediaPlaybackMilestoneReached::class, RecordRecentlyFinishedMedia::class);
         Event::listen(MediaPlaybackMilestoneReached::class, InvalidateCurrentlyWatchingCache::class);
