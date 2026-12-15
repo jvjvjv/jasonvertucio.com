@@ -111,6 +111,10 @@ class VoiceController extends Controller
                 'ai_system_id' => AiSystem::defaultForFeature($feature)?->id,
                 'exception' => $e::class,
                 'message' => $this->scrubbed($e->getMessage()),
+                // laravel/ai wraps a connection failure in an exception that
+                // names only the provider, so the cause carries the address.
+                'previous_exception' => $e->getPrevious() ? $e->getPrevious()::class : null,
+                'previous_message' => $e->getPrevious() ? $this->scrubbed($e->getPrevious()->getMessage()) : null,
             ]);
 
             return response()->json(['message' => 'Voice is unavailable.'], 503);

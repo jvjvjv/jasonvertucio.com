@@ -4,7 +4,6 @@ namespace App\Services\Mcp;
 
 use App\Models\McpCall;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -16,24 +15,22 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * Logging must never break the endpoint: a failure here is reported to the
  * application log and swallowed.
+ *
+ * The calling agent's self-reported name and version come from the request
+ * itself. Clients on the 2026-07-28 protocol send them in `_meta` with every
+ * request; older clients send them only in `initialize`. laravel/mcp 1.x keeps
+ * no sessions, so an older client's later calls cannot be attributed.
  */
 class McpCallLogger
 {
-    /**
-     * How long a session's reported client identity is remembered, so later
-     * calls in that session can be attributed to it.
-     */
-    private const CLIENT_IDENTITY_TTL_MINUTES = 120;
-
     public function record(Request $request, ?Response $response, float $startedAtNanos, ?string $forcedOutcome = null, ?int $forcedStatus = null): void
     {
         try {
             $status = $forcedStatus ?? $response?->getStatusCode();
-            $sessionId = $this->sessionId($request, $response);
-            $identity = $sessionId !== null ? $this->rememberedClientIdentity($sessionId) : [];
+            $identity = $this->reportedClientIdentity($request);
 
             McpCall::create([
-                'session_id' => $sessionId,
+                'session_id' => $this->sessionId($request, $response),
                 'method' => (string) ($request->json('method') ?? 'unknown'),
                 'tool_name' => $this->toolName($request),
                 'user_id' => $request->user()?->getAuthIdentifier(),
@@ -51,38 +48,25 @@ class McpCallLogger
     }
 
     /**
-     * Remember the client identity a session reported at initialization, so
-     * that later calls carrying only the session id can be attributed to it.
+     * The name and version the client reported, read from the request's
+     * `_meta` or, for an older client's handshake, from `clientInfo`.
+     *
+     * @return array{name?: string, version?: string}
      */
-    public function rememberClientIdentity(string $sessionId, ?string $name, ?string $version): void
+    private function reportedClientIdentity(Request $request): array
     {
-        Cache::put(
-            $this->identityCacheKey($sessionId),
-            ['name' => $name, 'version' => $version],
-            now()->addMinutes(self::CLIENT_IDENTITY_TTL_MINUTES),
-        );
+        $meta = $request->json('params._meta');
+        $clientInfo = (is_array($meta) ? $meta['io.modelcontextprotocol/clientInfo'] ?? null : null)
+            ?? $request->json('params.clientInfo');
 
-        // The initialize call's own row is written before the server has
-        // handled the request, so backfill it once the identity is known.
-        McpCall::query()
-            ->where('session_id', $sessionId)
-            ->whereNull('client_name')
-            ->update(['client_name' => $name, 'client_version' => $version]);
-    }
+        if (! is_array($clientInfo)) {
+            return [];
+        }
 
-    /**
-     * @return array{name?: string|null, version?: string|null}
-     */
-    private function rememberedClientIdentity(string $sessionId): array
-    {
-        $identity = Cache::get($this->identityCacheKey($sessionId));
-
-        return is_array($identity) ? $identity : [];
-    }
-
-    private function identityCacheKey(string $sessionId): string
-    {
-        return 'mcp:client-identity:'.sha1($sessionId);
+        return array_filter([
+            'name' => is_string($clientInfo['name'] ?? null) ? mb_substr($clientInfo['name'], 0, 128) : null,
+            'version' => is_string($clientInfo['version'] ?? null) ? mb_substr($clientInfo['version'], 0, 64) : null,
+        ], static fn (?string $value): bool => $value !== null && $value !== '');
     }
 
     private function sessionId(Request $request, ?Response $response): ?string

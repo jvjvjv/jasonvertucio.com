@@ -63,6 +63,22 @@ class SearchInsightGlobalJobsToolTest extends TestCase
         $this->assertNotContains('search-insight-global-jobs', array_column($notGranted->toApiTools(), 'name'));
     }
 
+    public function test_a_granting_registry_withholds_the_tool_from_a_conversation_with_no_user(): void
+    {
+        $registry = new ChatBotToolRegistry(new AiConversation(['user_id' => null]), ['search-insight-global-jobs']);
+
+        $this->assertNotContains('search-insight-global-jobs', array_column($registry->toApiTools(), 'name'));
+    }
+
+    public function test_a_granting_registry_withholds_the_tool_from_a_user_without_edit_resume(): void
+    {
+        $withoutPermission = User::factory()->create();
+
+        $registry = new ChatBotToolRegistry(new AiConversation(['user_id' => $withoutPermission->id]), ['search-insight-global-jobs']);
+
+        $this->assertNotContains('search-insight-global-jobs', array_column($registry->toApiTools(), 'name'));
+    }
+
     public function test_it_registers_only_for_a_user_with_edit_resume(): void
     {
         $withoutPermission = User::factory()->create();

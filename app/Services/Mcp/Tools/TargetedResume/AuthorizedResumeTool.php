@@ -13,11 +13,13 @@ use Laravel\Mcp\Server\Tool;
  * Base class for targeted-resume tools, gating every action on the Keystone
  * `save-resume` permission of the user the tool runs for.
  *
- * In the local chat loop the user is derived from the conversation; for any
- * future external MCP exposure it comes from the authenticated caller. The
- * local loop enforces authorization through {@see guard()} inside handle(),
- * while {@see shouldRegister()} hides the tool from unauthorized external
- * callers (it is not consulted by the local loop).
+ * The user comes from the conversation's ToolContext. {@see shouldRegister()}
+ * withholds the tool from a conversation whose user lacks the permission, and
+ * {@see guard()} refuses a call made by name anyway.
+ *
+ * The permission is checked with hasPermissionTo() rather than can(): turns run
+ * in the queue worker, where Keystone registers no gates, so can() would hide
+ * the tool from everyone there.
  */
 abstract class AuthorizedResumeTool extends Tool
 {
@@ -92,6 +94,6 @@ abstract class AuthorizedResumeTool extends Tool
 
         $user = User::find($this->context->userId);
 
-        return $user !== null && $user->can('save-resume') ? $user : null;
+        return $user !== null && $user->hasPermissionTo('save-resume') ? $user : null;
     }
 }

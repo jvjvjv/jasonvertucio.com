@@ -11,7 +11,7 @@ use Jvjvjv\CodeTalker\Services\AiPersonaConversationService;
 use Jvjvjv\CodeTalker\Services\LaravelAi\AgentFactory;
 use Jvjvjv\CodeTalker\Services\LaravelAi\CodeTalkerAgent;
 use Laravel\Ai\Responses\Data\Meta;
-use Laravel\Ai\Responses\Data\Usage;
+use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\StreamableAgentResponse;
 use Laravel\Ai\Streaming\Events\StreamEnd;
 use Laravel\Ai\Streaming\Events\StreamStart;
@@ -109,7 +109,7 @@ class AiChatBotConversationServiceTest extends TestCase
     {
         return $this->streamOf(
             'Jason has led engineering teams and shipped backend systems.',
-            new Usage(promptTokens: 0, completionTokens: 0),
+            new TextUsage(inputTokens: 0, outputTokens: 0),
         );
     }
 
@@ -117,11 +117,11 @@ class AiChatBotConversationServiceTest extends TestCase
     {
         return $this->streamOf(
             'Jason has built backend systems.',
-            new Usage(promptTokens: 1200, completionTokens: 300),
+            new TextUsage(inputTokens: 1200, outputTokens: 300),
         );
     }
 
-    private function streamOf(string $text, Usage $usage): StreamableAgentResponse
+    private function streamOf(string $text, TextUsage $usage): StreamableAgentResponse
     {
         return new StreamableAgentResponse(
             'id-1',

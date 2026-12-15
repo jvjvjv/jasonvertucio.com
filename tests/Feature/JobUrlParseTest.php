@@ -16,7 +16,7 @@ use Laravel\Ai\Gateway\StepResponse;
 use Laravel\Ai\Responses\AgentResponse;
 use Laravel\Ai\Responses\Data\FinishReason;
 use Laravel\Ai\Responses\Data\Meta;
-use Laravel\Ai\Responses\Data\Usage;
+use Laravel\Ai\Responses\Data\TextUsage;
 use Mockery;
 use Tests\TestCase;
 
@@ -290,14 +290,14 @@ class JobUrlParseTest extends TestCase
         $agentResponse = (new AgentResponse(
             'id-1',
             $aiText,
-            new Usage(promptTokens: 100, completionTokens: 50),
+            new TextUsage(inputTokens: 100, outputTokens: 50),
             new Meta(provider: 'anthropic', model: 'claude-sonnet-4-6'),
         ))->withSteps(collect([
             new StepResponse(
                 text: $aiText,
                 toolCalls: [],
                 finishReason: FinishReason::Stop,
-                usage: new Usage(promptTokens: 100, completionTokens: 50),
+                usage: new TextUsage(inputTokens: 100, outputTokens: 50),
                 meta: new Meta(provider: 'anthropic', model: 'claude-sonnet-4-6'),
             ),
         ]));

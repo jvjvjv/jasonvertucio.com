@@ -360,8 +360,8 @@ class CompanyIntelService
                 'response_data' => [
                     'events' => array_map(static fn (StreamEvent $event): array => $event->toArray(), $events),
                     'stop_reason' => $translator->stopReason(),
-                    'input_tokens' => $usage->promptTokens ?: null,
-                    'output_tokens' => $usage->completionTokens ?: null,
+                    'input_tokens' => $usage->uncachedInputTokens() ?: null,
+                    'output_tokens' => $usage->outputTokens ?: null,
                     'model' => $system->model,
                     'tool_calls' => $toolCalls,
                 ],

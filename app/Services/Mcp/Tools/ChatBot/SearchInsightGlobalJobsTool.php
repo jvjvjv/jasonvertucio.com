@@ -68,8 +68,9 @@ class SearchInsightGlobalJobsTool extends Tool
     ) {}
 
     /**
-     * Consulted where laravel/mcp lists tools for registration. The chat loop
-     * gates by `allowed_tools` and relies on the call-time guard in handle().
+     * Consulted wherever the tool could be offered, the chat loop included, so
+     * a conversation whose user lacks `edit-resume` never sees it. The guard in
+     * handle() still refuses a call made by name.
      */
     public function shouldRegister(): bool
     {

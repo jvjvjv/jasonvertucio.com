@@ -22,7 +22,7 @@ use Jvjvjv\CodeTalker\Services\ConversationUsageService;
 use Jvjvjv\CodeTalker\Services\LaravelAi\AgentFactory;
 use Jvjvjv\CodeTalker\Services\LaravelAi\CodeTalkerAgent;
 use Laravel\Ai\Responses\Data\Meta;
-use Laravel\Ai\Responses\Data\Usage;
+use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\StreamableAgentResponse;
 use Laravel\Ai\Streaming\Events\StreamEnd;
 use Laravel\Ai\Streaming\Events\StreamStart;
@@ -197,7 +197,7 @@ class TargetedResumeFinalizeUpdateTest extends TestCase
                 yield new StreamEnd(
                     'id-1',
                     'stop',
-                    new Usage(promptTokens: 1200, completionTokens: 300),
+                    new TextUsage(inputTokens: 1200, outputTokens: 300),
                     time(),
                 );
             },

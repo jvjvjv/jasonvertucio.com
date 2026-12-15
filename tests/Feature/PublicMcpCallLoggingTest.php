@@ -26,22 +26,11 @@ class PublicMcpCallLoggingTest extends TestCase
     }
 
     /**
-     * The session id the handshake minted, echoed back on later calls the way
-     * a real MCP client does — it is what attributes a session's calls to the
-     * client identity captured at initialization.
-     */
-    private ?string $sessionId = null;
-
-    /**
      * @param  array<string, mixed>  $params
      * @param  array<string, string>  $headers
      */
     private function rpc(string $method, array $params = [], array $headers = []): TestResponse
     {
-        if ($this->sessionId !== null && ! isset($headers['MCP-Session-Id'])) {
-            $headers['MCP-Session-Id'] = $this->sessionId;
-        }
-
         return $this->postJson('/mcp', [
             'jsonrpc' => '2.0',
             'id' => 1,
@@ -62,11 +51,7 @@ class PublicMcpCallLoggingTest extends TestCase
             $params['clientInfo'] = $clientInfo;
         }
 
-        $response = $this->rpc('initialize', $params, $headers);
-
-        $this->sessionId = $response->headers->get('MCP-Session-Id');
-
-        return $response;
+        return $this->rpc('initialize', $params, $headers);
     }
 
     private function liveVersion(): ResumeVersion
@@ -95,7 +80,6 @@ class PublicMcpCallLoggingTest extends TestCase
         $this->assertSame(McpCall::OUTCOME_OK, $record->outcome);
         $this->assertSame(200, $record->status_code);
         $this->assertNotNull($record->client_address);
-        $this->assertNotNull($record->session_id);
         $this->assertIsInt($record->duration_ms);
     }
 
@@ -147,20 +131,50 @@ class PublicMcpCallLoggingTest extends TestCase
         $this->assertSame(429, $throttled->first()->status_code);
     }
 
-    public function test_the_clients_reported_identity_is_captured_and_attributed_to_later_calls(): void
+    public function test_the_identity_an_older_client_reports_at_the_handshake_is_recorded(): void
     {
-        $this->liveVersion();
-        $this->initialize();
-
-        $this->rpc('tools/call', ['name' => 'get-site-info', 'arguments' => []])->assertOk();
+        $this->initialize()->assertOk();
 
         $handshake = McpCall::query()->where('method', 'initialize')->firstOrFail();
+
         $this->assertSame('phpunit-client', $handshake->client_name);
         $this->assertSame('9.9.9', $handshake->client_version);
+    }
 
-        $later = McpCall::query()->where('method', 'tools/call')->firstOrFail();
-        $this->assertSame('phpunit-client', $later->client_name);
-        $this->assertSame($handshake->session_id, $later->session_id);
+    public function test_the_identity_a_current_client_sends_with_a_call_is_recorded(): void
+    {
+        $this->liveVersion();
+
+        $this->rpc('tools/call', [
+            'name' => 'get-site-info',
+            'arguments' => [],
+            '_meta' => [
+                'io.modelcontextprotocol/protocolVersion' => '2026-07-28',
+                'io.modelcontextprotocol/clientCapabilities' => [],
+                'io.modelcontextprotocol/clientInfo' => ['name' => 'phpunit-client', 'version' => '10.0.0'],
+            ],
+        ], [
+            'MCP-Protocol-Version' => '2026-07-28',
+            'Mcp-Method' => 'tools/call',
+            'Mcp-Name' => 'get-site-info',
+        ])->assertOk();
+
+        $call = McpCall::query()->where('method', 'tools/call')->firstOrFail();
+
+        $this->assertSame('get-site-info', $call->tool_name);
+        $this->assertSame(McpCall::OUTCOME_OK, $call->outcome);
+        $this->assertSame('phpunit-client', $call->client_name);
+        $this->assertSame('10.0.0', $call->client_version);
+    }
+
+    public function test_an_oversized_reported_identity_is_truncated(): void
+    {
+        $this->initialize(clientInfo: ['name' => str_repeat('n', 300), 'version' => str_repeat('v', 100)])->assertOk();
+
+        $record = McpCall::query()->where('method', 'initialize')->firstOrFail();
+
+        $this->assertSame(128, mb_strlen($record->client_name));
+        $this->assertSame(64, mb_strlen($record->client_version));
     }
 
     public function test_a_client_reporting_no_identity_is_tolerated(): void

@@ -25,7 +25,7 @@ use Jvjvjv\CodeTalker\Services\LaravelAi\AgentFactory;
 use Jvjvjv\CodeTalker\Services\LaravelAi\CodeTalkerAgent;
 use Laravel\Ai\Responses\AgentResponse;
 use Laravel\Ai\Responses\Data\Meta;
-use Laravel\Ai\Responses\Data\Usage;
+use Laravel\Ai\Responses\Data\TextUsage;
 use Mockery;
 use RuntimeException;
 use Tests\TestCase;
@@ -310,7 +310,7 @@ class ApplicationFollowUpDraftTest extends TestCase
             return new AgentResponse(
                 'id-1',
                 $text,
-                new Usage(promptTokens: 100, completionTokens: 50),
+                new TextUsage(inputTokens: 100, outputTokens: 50),
                 new Meta(provider: 'anthropic', model: 'claude-sonnet-4-6'),
             );
         });
