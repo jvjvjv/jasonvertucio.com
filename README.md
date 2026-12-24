@@ -252,15 +252,18 @@ php artisan list
 
 ### Checks
 
-`.github/workflows/ci.yml` runs on a push to any branch except `main`, on a pull request targeting `develop` or `main`, and by hand. A push to `main` is checked by the deployment instead. It reports three separate checks:
+`.github/workflows/ci.yml` runs on a push to any branch except `main`, on a pull request targeting `develop` or `main`, and by hand. A push to `main` is checked by the deployment instead. It reports four separate checks:
 
 | Check        | What it runs                                       |
 | ------------ | -------------------------------------------------- |
 | `PHP syntax` | `php -l` over every tracked PHP file, with PHP 8.4 |
+| `Package audit` | `composer audit --locked` and `npm audit`; any advisory fails it |
 | `ESLint`     | `npm run lint`                                     |
 | `PHPUnit`    | `vendor/bin/phpunit` against a MySQL 8.0 database  |
 
 The checks use no secret.
+
+To clear a `Package audit` failure, update the package (`composer update <package> --with-dependencies` or `npm audit fix`) and commit the lock file. To accept a Composer advisory on purpose, list it in `composer.json` under `config.audit.ignore` with the reason.
 
 ### The CI database
 
@@ -301,7 +304,7 @@ Then delete these lines from the `INSERT INTO migrations` block, so CI runs the 
 
 ### Deployment
 
-`.github/workflows/deploy-production.yml` runs when a commit lands on `main`, or by hand on `main`. It runs the three checks on that commit first and contacts the server only if all pass. It then syncs the committed files and built assets over SSH, with the site in maintenance mode, and runs the release steps.
+`.github/workflows/deploy-production.yml` runs when a commit lands on `main`, or by hand on `main`. It runs the four checks on that commit first and contacts the server only if all pass. It then syncs the committed files and built assets over SSH, with the site in maintenance mode, and runs the release steps.
 
 The queue worker is stopped before the sync and started after the release steps, so it always runs the new code. The `schedule:run` cron entry is not managed by the deployment.
 

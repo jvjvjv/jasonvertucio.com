@@ -43,6 +43,41 @@ jobs:
           git ls-files -z -- '*.php' \
             | xargs -0 -n1 -P4 sh -c 'php -l -n -d short_open_tag=0 "$1" >/dev/null 2>&1 || { php -l -n -d short_open_tag=0 "$1"; exit 1; }' _
 
+  # The deploy workflow calls this file, so an advisory also stops a deployment.
+  # Both audits read the lock files only: nothing is installed.
+  audit:
+    name: Package audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up PHP 8.4
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      # A lock file that does not match composer.json would pass the audit on the
+      # old package list.
+      - name: Check the Composer lock file is up to date
+        run: composer validate --no-check-publish
+
+      - name: Audit the Composer packages
+        run: composer audit --locked
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      # Runs even when the Composer audit fails, so one run reports both.
+      - name: Audit the npm packages
+        if: ${{ !cancelled() }}
+        run: npm audit --package-lock-only
+
   eslint:
     name: ESLint
     runs-on: ubuntu-latest
