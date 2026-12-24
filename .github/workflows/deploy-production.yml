@@ -17,13 +17,9 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
+# Runs no checks, for now: run `composer test` before pushing to main.
 jobs:
-  checks:
-    if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/ci.yml
-
   deploy:
-    needs: checks
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20

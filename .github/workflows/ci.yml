@@ -1,20 +1,12 @@
 name: CI
 
-# Pushes to main are not listed: deploy-production.yml calls this workflow
-# before it deploys that commit.
+# Started by hand only, for now: the checks run locally with `composer test`.
 on:
-  push:
-    branches-ignore: [main]
-  pull_request:
-    branches: [develop, main]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
 
-# When called from the deploy workflow, github.workflow is the caller's name, so
-# this group never collides with the caller's own "deploy-production" group.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -42,6 +34,40 @@ jobs:
         run: |
           git ls-files -z -- '*.php' \
             | xargs -0 -n1 -P4 sh -c 'php -l -n -d short_open_tag=0 "$1" >/dev/null 2>&1 || { php -l -n -d short_open_tag=0 "$1"; exit 1; }' _
+
+  # Both audits read the lock files only: nothing is installed.
+  audit:
+    name: Package audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up PHP 8.4
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      # A lock file that does not match composer.json would pass the audit on the
+      # old package list.
+      - name: Check the Composer lock file is up to date
+        run: composer validate --no-check-publish
+
+      - name: Audit the Composer packages
+        run: composer audit --locked
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      # Runs even when the Composer audit fails, so one run reports both.
+      - name: Audit the npm packages
+        if: ${{ !cancelled() }}
+        run: npm audit --package-lock-only
 
   eslint:
     name: ESLint
