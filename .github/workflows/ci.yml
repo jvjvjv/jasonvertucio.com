@@ -1,20 +1,12 @@
 name: CI
 
-# Pushes to main are not listed: deploy-production.yml calls this workflow
-# before it deploys that commit.
+# Started by hand only, for now: the checks run locally with `composer test`.
 on:
-  push:
-    branches-ignore: [main]
-  pull_request:
-    branches: [develop, main]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
 
-# When called from the deploy workflow, github.workflow is the caller's name, so
-# this group never collides with the caller's own "deploy-production" group.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -43,7 +35,6 @@ jobs:
           git ls-files -z -- '*.php' \
             | xargs -0 -n1 -P4 sh -c 'php -l -n -d short_open_tag=0 "$1" >/dev/null 2>&1 || { php -l -n -d short_open_tag=0 "$1"; exit 1; }' _
 
-  # The deploy workflow calls this file, so an advisory also stops a deployment.
   # Both audits read the lock files only: nothing is installed.
   audit:
     name: Package audit

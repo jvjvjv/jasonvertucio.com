@@ -87,6 +87,12 @@
       "@php artisan key:generate --ansi"
     ],
     "test": [
+      "Composer\\Config::disableProcessTimeout",
+      "git ls-files -z -- '*.php' | xargs -0 -n1 -P4 sh -c 'php -l -n -d short_open_tag=0 \"$1\" >/dev/null 2>&1 || { php -l -n -d short_open_tag=0 \"$1\"; exit 1; }' _",
+      "@composer validate --no-check-publish",
+      "@composer audit --locked",
+      "npm audit",
+      "npm run lint",
       "@php artisan config:clear --ansi",
       "@php vendor/bin/phpunit --columns max --testdox --color=always"
     ],

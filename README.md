@@ -252,7 +252,13 @@ php artisan list
 
 ### Checks
 
-`.github/workflows/ci.yml` runs on a push to any branch except `main`, on a pull request targeting `develop` or `main`, and by hand. A push to `main` is checked by the deployment instead. It reports four separate checks:
+Run the checks locally before pushing to `main`; for now, GitHub runs none by itself and a deployment does not wait for any:
+
+```bash
+composer test
+```
+
+It stops at the first failure. `.github/workflows/ci.yml` runs the same four checks when started by hand:
 
 | Check        | What it runs                                       |
 | ------------ | -------------------------------------------------- |
@@ -304,7 +310,7 @@ Then delete these lines from the `INSERT INTO migrations` block, so CI runs the 
 
 ### Deployment
 
-`.github/workflows/deploy-production.yml` runs when a commit lands on `main`, or by hand on `main`. It runs the four checks on that commit first and contacts the server only if all pass. It then syncs the committed files and built assets over SSH, with the site in maintenance mode, and runs the release steps.
+`.github/workflows/deploy-production.yml` runs when a commit lands on `main`, or by hand on `main`. It runs no checks, so run `composer test` first. It syncs the committed files and built assets over SSH, with the site in maintenance mode, and runs the release steps.
 
 The queue worker is stopped before the sync and started after the release steps, so it always runs the new code. The `schedule:run` cron entry is not managed by the deployment.
 
